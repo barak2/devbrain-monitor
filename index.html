@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Alpha: where the work stands</title>
+<meta name="description" content="Alpha, a developing AI: where the work stands, the working plan, and images and videos of the tests.">
+<meta name="color-scheme" content="dark light">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235b6cff'/%3E%3Ctext x='16' y='23' font-size='20' text-anchor='middle' fill='white' font-family='Segoe UI, Arial'%3E%CE%B1%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+<!--DEVBRAIN_CONFIG-->
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">α</span>
+    <div><div class="name">Alpha</div><div class="sub">DevBrain · a developing AI</div></div>
+  </div>
+  <nav class="jump" aria-label="Sections">
+    <a href="#now">Now</a><a href="#brain">Brain</a><a href="#world">World</a><a href="#plan">Plan</a><a href="#gallery">Images and videos</a><a href="#milestone">Milestone I</a>
+  </nav>
+  <span class="live" id="live"><i></i><span id="live-text">Loading…</span></span>
+  <button class="icon" id="theme" aria-label="Switch light or dark theme" title="Light / dark">◐</button>
+</header>
+<main id="main">
+  <div class="loading">Loading…</div>
+</main>
+<footer id="foot" data-pane="more"></footer>
+<nav class="tabbar" id="tabbar" aria-label="Views"><button data-view="now" aria-pressed="true">Now</button><button data-view="brain" aria-pressed="false">Brain</button><button data-view="world" aria-pressed="false">World</button><button data-view="plan" aria-pressed="false">Plan</button><button data-view="more" aria-pressed="false">More</button></nav>
+<div class="lightbox" id="lightbox" hidden><figure><img alt=""><figcaption></figcaption></figure></div>
+<script src="app.js"></script>
+</body>
+</html>
