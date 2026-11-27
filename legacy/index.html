@@ -1,0 +1,1467 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"></head><body><title>DevBrain Run Monitor</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: a lab-bench monitor - live camera and clock up top, the day/night schedule as the spine, evidence (curves, clips, nights) below. */
+:root {
+  --bg: #f4f6f9; --surface: #ffffff; --ink: #18202b; --muted: #5b6676; --line: #dde2ea;
+  --accent: #1f6f78;            /* servo teal */
+  --reach: #2f6fdb; --push: #d9622b; --check: #7a5bc7;
+  --good: #23824f; --warn: #b7791f; --bad: #c2412d; --night: #3b4a6b;
+  --f-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --f-body: Inter, "Segoe UI", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", Consolas, "Courier New", monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f141a; --surface: #171e27; --ink: #e5eaf1; --muted: #95a1b2; --line: #28323f;
+  --accent: #4fb3bd; --reach: #6f9ff0; --push: #f08a55; --check: #a58ce6;
+  --good: #4cc27f; --warn: #e0a84a; --bad: #ef7a63; --night: #8ea2cf; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #0f141a; --surface: #171e27; --ink: #e5eaf1; --muted: #95a1b2; --line: #28323f;
+  --accent: #4fb3bd; --reach: #6f9ff0; --push: #f08a55; --check: #a58ce6;
+  --good: #4cc27f; --warn: #e0a84a; --bad: #ef7a63; --night: #8ea2cf; color-scheme: dark; }
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { background: var(--bg); color: var(--ink); font: 14px/1.5 var(--f-body); margin: 0; }
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 16px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 20px; }
+h1, h2 { font-family: var(--f-display); font-weight: 600; margin: 0; text-wrap: balance; }
+h1 { font-size: 1.35rem; letter-spacing: -0.01em; }
+h2 { font-size: 1rem; }
+.label { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.mono, td.num, .num { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--muted); }
+
+header { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; justify-content: space-between; }
+.title { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; min-width: 0; }
+.controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+select { font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); }
+select:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px; font-size: 0.78rem;
+  font-weight: 600; border: 1px solid currentColor; }
+.pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.s-running { color: var(--good); } .s-night { color: var(--night); } .s-paused, .s-starting, .s-checkpointing, .s-measuring { color: var(--warn); }
+.s-finished, .s-stopped { color: var(--muted); } .s-crashed { color: var(--bad); }
+@media (prefers-reduced-motion: no-preference) { .s-running::before { animation: pulse 1.6s ease-in-out infinite; } }
+@keyframes pulse { 50% { opacity: 0.25; } }
+
+.now { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .now { grid-template-columns: 1fr; } }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.cam { position: relative; background: #0b0f14; border-radius: 8px; overflow: hidden; aspect-ratio: 4 / 3; max-width: 100%; }
+.cam img, .cam video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.cam .overlay { position: absolute; left: 10px; bottom: 10px; right: 10px; display: flex; gap: 8px; flex-wrap: wrap;
+  font: 12px/1.3 var(--f-mono); color: #e8eef6; }
+.cam .overlay span { background: rgba(10, 14, 20, 0.72); padding: 3px 7px; border-radius: 4px; }
+.cam .empty { position: absolute; inset: 0; display: grid; place-items: center; color: #9aa6b6; text-align: center; padding: 20px; }
+
+.clock { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 18px; }
+.clock .big { font: 500 1.9rem/1.1 var(--f-mono); font-variant-numeric: tabular-nums; }
+.stat .v { font: 500 1.15rem/1.3 var(--f-mono); font-variant-numeric: tabular-nums; }
+.bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 4px; }
+.bar > i { display: block; height: 100%; background: var(--accent); }
+
+.stages { display: flex; height: 30px; border-radius: 6px; overflow: hidden; border: 1px solid var(--line); position: relative; }
+.stages .seg { display: flex; align-items: center; padding: 0 8px; font-size: 0.78rem; font-weight: 600; white-space: nowrap;
+  overflow: hidden; color: var(--ink); border-right: 1px solid var(--surface); }
+.stages .cursor { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+
+.tablebox { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+th { text-align: left; font-weight: 600; color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.05em;
+  border-bottom: 1px solid var(--line); padding: 6px 8px; white-space: nowrap; }
+td { border-bottom: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
+tr.kind-night td:first-child { color: var(--night); }
+tr.st-running { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+tr.st-beyond td { color: var(--muted); opacity: 0.6; }
+.delta-up { color: var(--bad); } .delta-down { color: var(--good); }
+.chip { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 0.75rem; font-weight: 600;
+  background: color-mix(in srgb, currentColor 12%, transparent); }
+.c-done { color: var(--good); } .c-running { color: var(--accent); } .c-pending { color: var(--muted); } .c-beyond { color: var(--muted); } .c-paused { color: var(--warn); }
+
+.charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+canvas { width: 100%; height: 220px; display: block; }
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 0.8rem; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 3px; margin-right: 6px; vertical-align: middle; border-radius: 2px; }
+
+.clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
+.clip { display: grid; gap: 6px; min-width: 0; }
+.clip video { width: 100%; aspect-ratio: 4 / 3; background: #0b0f14; border-radius: 6px; max-width: 100%; }
+.okv { color: var(--good); } .badv { color: var(--bad); }
+.note { font-size: 0.8rem; color: var(--muted); max-width: 70ch; }
+
+/* control strip: the one place that changes what the PC is doing */
+.ctl { position: sticky; top: 0; z-index: 5; display: grid; gap: 10px; border-left: 4px solid var(--muted); }
+.ctl.k-RUNNING { border-left-color: var(--good); } .ctl.k-PAUSED, .ctl.k-STOPPED { border-left-color: var(--warn); }
+.ctl.k-ERROR { border-left-color: var(--bad); } .ctl.k-PAUSE_REQUESTED, .ctl.k-CHECKPOINTING, .ctl.k-STARTING, .ctl.k-RESUMING, .ctl.k-STOPPING { border-left-color: var(--accent); }
+@media (max-width: 860px), (max-height: 700px) { .ctl { position: static; } }  /* would cover a phone screen */
+.ctl-top { display: flex; flex-wrap: wrap; gap: 8px 18px; align-items: baseline; }
+.rstate { font: 600 1.2rem/1.2 var(--f-display); }
+.ctl-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.82rem; }
+.ctl-facts b { font-weight: 600; font-family: var(--f-mono); font-size: 0.8rem; }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.btns button, .btns select, .btns input { font: 600 0.88rem/1 var(--f-body); padding: 9px 14px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); cursor: pointer; min-height: 38px; }
+.btns input { width: 5.2em; font-weight: 500; cursor: text; }
+.btns button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+.btns button.danger { color: var(--bad); border-color: currentColor; }
+.btns button[aria-pressed="true"] { background: var(--warn); color: #fff; border-color: var(--warn); }
+.btns button:disabled { opacity: 0.45; cursor: not-allowed; }
+.btns .sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 4px; }
+.cmdmsg { font-size: 0.85rem; padding: 6px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.cmdmsg.r-failed, .cmdmsg.r-timeout { background: color-mix(in srgb, var(--bad) 12%, transparent); }
+.cmdmsg.r-applied { background: color-mix(in srgb, var(--good) 12%, transparent); }
+.diary { display: grid; gap: 12px; }
+.entry { border-left: 3px solid var(--line); padding: 2px 0 2px 12px; max-width: 90ch; }
+.entry.t-result { border-left-color: var(--good); } .entry.t-failure, .entry.t-blocker, .entry.t-rollback { border-left-color: var(--bad); }
+.entry.t-plan { border-left-color: var(--accent); } .entry.t-interruption, .entry.t-correction { border-left-color: var(--warn); }
+.entry p { margin: 4px 0 0; white-space: pre-wrap; }
+
+/* view switcher */
+nav.views { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--line); }
+nav.views a { padding: 8px 14px; color: var(--muted); text-decoration: none; font-weight: 600; font-size: 0.9rem;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; }
+nav.views a[aria-current="page"] { color: var(--ink); border-bottom-color: var(--accent); }
+nav.views a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+
+/* architecture */
+.arch-grid { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(260px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1100px) { .arch-grid { grid-template-columns: 1fr; } }
+.archbox { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); overflow-x: auto; }
+#archSvg { width: 100%; min-width: 620px; height: auto; display: block; }
+#archSvg .node { cursor: pointer; }
+#archSvg .node:focus-visible rect { stroke: var(--ink); stroke-width: 3; }
+#archSvg text { font-family: var(--f-body); }
+.archdet { display: grid; gap: 8px; font-size: 0.85rem; align-content: start; }
+.archdet dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 0; }
+.archdet dt { color: var(--muted); } .archdet dd { margin: 0; overflow-wrap: anywhere; }
+tr.flag-truth td { background: color-mix(in srgb, var(--warn) 9%, transparent); }
+/* brain & world maps (pretrained plan WP3) */
+.brainwrap { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 12px; align-items: start; }
+@media (max-width: 1100px) { .brainwrap { grid-template-columns: 1fr; } }
+.brainins { font-size: 0.85rem; max-height: 700px; overflow: auto; }
+.brainins h3 { margin: 0 0 6px; font-size: 1rem; }
+.brainins pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.74rem; background: var(--bg); padding: 6px 8px; border-radius: 6px; max-height: 320px; overflow: auto; }
+.brainins a.ev, #brainEvents tr { cursor: pointer; }
+.brainins a.ev { color: var(--accent); text-decoration: underline; }
+svg .bnode rect { stroke: var(--line); stroke-width: 1.5; cursor: pointer; }
+svg .bnode text { fill: var(--ink); font-size: 12px; pointer-events: none; }
+svg .bnode text.sub { fill: var(--muted); font-size: 10.5px; }
+svg .bnode.sel rect { stroke: var(--accent); stroke-width: 3; }
+svg .k-active rect { fill: color-mix(in srgb, var(--good) 24%, var(--surface)); }
+svg .k-warning rect, svg .k-partial rect { fill: color-mix(in srgb, var(--warn) 26%, var(--surface)); }
+svg .k-idle rect { fill: color-mix(in srgb, var(--reach) 18%, var(--surface)); }
+svg .k-unavailable rect { fill: color-mix(in srgb, var(--muted) 14%, var(--surface)); stroke-dasharray: 5 3; }
+svg .k-terminal rect { fill: var(--bg); }
+svg .bedge { fill: none; stroke: var(--line); stroke-width: 1; stroke-dasharray: 4 3; cursor: pointer; }
+svg .bedge.obs { stroke: var(--accent); stroke-width: 2.2; stroke-dasharray: none; opacity: 0.9; }
+svg .bedge.sel { stroke: var(--warn); stroke-width: 3.2; opacity: 1; stroke-dasharray: none; }
+svg .wedge { stroke: var(--muted); stroke-width: 1.5; fill: none; }
+svg .wedge.evid { stroke-dasharray: 6 4; } svg .wedge.ctl { stroke-dasharray: 2 3; }
+svg .wlabel { fill: var(--muted); font-size: 10.5px; }
+.chip { display: inline-flex; gap: 6px; align-items: center; } .chip i { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line); display: inline-block; }
+tr.flag-debug td { background: color-mix(in srgb, var(--bad) 10%, transparent); }
+
+/* agent perspective */
+.ap-vids { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+@media (max-width: 760px) { .ap-vids { grid-template-columns: 1fr; } }
+.ap-vids video { width: 100%; background: #0b0f14; border-radius: 6px; display: block; }
+#apEye { image-rendering: pixelated; aspect-ratio: 1 / 1; }
+.ap-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ap-bar input[type=range] { flex: 1 1 260px; accent-color: var(--accent); }
+.ap-bar button, .ap-bar select { font: 600 0.85rem/1 var(--f-body); padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--surface); color: var(--ink); cursor: pointer; }
+.ap-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.ap-col { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 0.82rem; display: grid; gap: 3px; align-content: start; }
+.ap-col.eval { border-style: dashed; background: color-mix(in srgb, var(--warn) 6%, transparent); }
+.ap-col h3 { margin: 0 0 4px; font: 600 0.75rem/1.2 var(--f-body); text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.ap-col .row { display: flex; justify-content: space-between; gap: 8px; } .ap-col .row b { font-family: var(--f-mono); font-weight: 500; text-align: right; }
+.pbar { display: grid; grid-template-columns: 92px 1fr 42px; gap: 6px; align-items: center; font-size: 0.75rem; }
+.pbar i { display: block; height: 7px; border-radius: 3px; background: var(--accent); }
+.pbar i.sel { background: var(--good); }
+
+/* work plan & status */
+.plan-tot { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; font-size: 0.85rem; }
+.lv { display: inline-flex; align-items: center; gap: 4px; font: 500 0.74rem/1 var(--f-mono); padding: 3px 6px; border-radius: 4px;
+  background: color-mix(in srgb, currentColor 11%, transparent); white-space: nowrap; }
+.lv-yes { color: var(--good); } .lv-partial { color: var(--warn); } .lv-no { color: var(--muted); } .lv-na { color: var(--muted); opacity: 0.55; }
+.st { font-weight: 600; } .st-done { color: var(--good); } .st-in_progress { color: var(--accent); } .st-open { color: var(--muted); } .st-blocked { color: var(--bad); }
+details.phase { border: 1px solid var(--line); border-radius: 8px; }
+details.phase > summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) 160px auto; gap: 6px 14px;
+  align-items: center; padding: 10px 12px; }
+details.phase > summary::-webkit-details-marker { display: none; }
+details.phase > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+details.phase[open] > summary { border-bottom: 1px solid var(--line); }
+.ph-title { font-weight: 600; } .ph-title .mono { color: var(--muted); margin-right: 6px; }
+.ph-goal { grid-column: 1 / -1; font-size: 0.8rem; color: var(--muted); }
+.ph-bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; display: flex; }
+.ph-bar i { display: block; height: 100%; } .ph-bar .d { background: var(--good); } .ph-bar .p { background: var(--accent); }
+.needs { color: var(--warn); font-weight: 600; font-size: 0.75rem; white-space: nowrap; }
+td.steptitle { min-width: 260px; } td .sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+td a { color: var(--accent); }
+@media (max-width: 700px) { details.phase > summary { grid-template-columns: 1fr; } }
+</style>
+
+<div class="wrap">
+  <section class="panel ctl" id="ctl" aria-label="Run control" hidden>
+    <div class="ctl-top">
+      <span class="label">Control</span>
+      <span class="rstate" id="rState" role="status" aria-live="polite">--</span>
+      <span id="rRun" class="mono"></span>
+      <span id="rReason" class="muted"></span>
+    </div>
+    <div class="ctl-facts" id="rFacts"></div>
+    <div class="btns" id="btns">
+      <button id="bPause" class="primary" title="">Pause</button>
+      <button id="bContinue" class="primary">Continue</button>
+      <button id="bStop" class="danger">Stop</button>
+      <span class="sep"></span>
+      <button id="bPc" aria-pressed="false">PC in use</button>
+      <button id="bAuto" aria-pressed="false">Automatic mode</button>
+      <label class="label" for="idleMin">idle min</label><input id="idleMin" type="number" min="1" max="240" step="1" value="10">
+      <span class="sep"></span>
+      <select id="cfgSel" aria-label="Configuration for a new run"></select>
+      <button id="bStart">Start new run</button>
+    </div>
+    <div id="cmdMsg" class="cmdmsg" hidden></div>
+    <div id="snapNote" class="note" hidden></div>
+  </section>
+
+  <nav class="views" aria-label="Views">
+    <a href="#view=diary" data-v="diary">Scientist Diary</a>
+    <a href="#view=plan" data-v="plan">Work plan &amp; status</a>
+    <a href="#view=brain" data-v="brain">Brain &amp; world maps</a>
+    <a href="#view=arch" data-v="arch">Brain architecture</a>
+    <a href="#view=exp" data-v="exp">Experiments</a>
+    <a href="#view=agent" data-v="agent">Agent perspective</a>
+    <a href="#view=hist" data-v="hist">Learning history</a>
+    <a href="#view=monitor" data-v="monitor">Run monitor</a>
+  </nav>
+
+  <section class="panel" style="display:grid; gap:10px;" aria-labelledby="diaryH" data-view="diary">
+    <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:baseline;">
+      <h2 id="diaryH">Scientist Diary</h2>
+      <span class="note">Paragraphs from the experiment operator, newest first. Interpretation, linked to logged evidence; never rewritten.</span>
+    </div>
+    <div class="diary" id="diary"><p class="note">No diary entries yet.</p></div>
+  </section>
+
+  <section class="panel" style="display:grid; gap:12px;" aria-labelledby="planH" data-view="plan">
+    <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:baseline;">
+      <h2 id="planH">Work plan &amp; status</h2>
+      <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+        <label class="label" style="display:flex; gap:6px; align-items:center;">Plan
+          <select id="planSel" aria-label="Which work plan"><option value="infra_v2">Infrastructure-first plan v2 (current)</option><option value="pretrained">Pretrained plan, 42 pages (order superseded)</option><option value="legacy">Random-start plan (archived)</option></select></label>
+        <label class="label" style="display:flex; gap:6px; align-items:center;"><input type="checkbox" id="planNeeds"> only steps that need me</label>
+      </div>
+    </div>
+    <div class="plan-tot" id="planTot">loading…</div>
+    <p class="note" style="margin:0">Three separate questions per step (work plan p2): <b>implemented</b> = the code exists ·
+      <b>exercised</b> = it ran in a recorded run or test · <b>benefit</b> = a fair comparison showed it helps.
+      A scaffold or a passing unit test is never a learned capability. Source: <span class="mono" id="planSrc">docs/pretrained/workplan_v2_status.yaml</span>.</p>
+    <details class="phase" id="pillarBox">
+      <summary><span class="ph-title"><span class="mono">10</span>Pillars at a glance</span><span></span><span class="label">implemented · exercised · benefit</span></summary>
+      <div class="tablebox"><table><thead><tr><th>#</th><th>Pillar</th><th>Implemented</th><th>Exercised</th><th>Benefit</th><th>Note</th></tr></thead>
+        <tbody id="pillars"></tbody></table></div>
+    </details>
+    <div id="phases2" style="display:grid; gap:10px;"></div>
+  </section>
+
+  <section class="panel" style="display:grid; gap:12px;" aria-labelledby="brainH" data-view="brain">
+    <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:baseline;">
+      <h2 id="brainH">Brain &amp; world maps <span class="label">pretrained-child-v1</span></h2>
+      <label class="label" style="display:flex; gap:6px; align-items:center;">Recorded run
+        <select id="brainRun" aria-label="Recorded run (event log)"></select></label>
+    </div>
+    <p class="note" style="margin:0">Pretrained plan sections 3, 8&ndash;9 and 26&ndash;27. A box's status comes only from the selected run's recorded messages:
+      <b>active</b> = it sent or received messages · <b>warning</b> = some were rejected · <b>idle</b> = planned for v1 but silent · <b>unavailable</b> = deferred.
+      The plan's colour is shown separately. Lines are the typed interfaces I01&ndash;I16 (solid = carried messages in this run, dashed = declared only).
+      Click a box, a line or a timeline row. Feature values are numbers, not readable thoughts.</p>
+    <div class="legend" id="brainLegend"></div>
+    <div class="brainwrap">
+      <div class="archbox"><svg id="brainSvg" role="img" aria-label="Internal brain map, modules B01 to B18 and their interfaces"></svg></div>
+      <aside class="panel brainins" id="brainIns" aria-live="polite"><p class="note">Select a module, an interface or an event.</p></aside>
+    </div>
+    <details class="phase" open>
+      <summary><span class="ph-title">World map: the student and everyone around it</span><span></span><span class="label">solid = experience or instruction · dashed = evidence · dotted = operator control</span></summary>
+      <div class="archbox"><svg id="worldSvg" role="img" aria-label="External world map: student, world, parent, teacher, peers, curriculum, evaluator, scientist, operator"></svg></div>
+    </details>
+    <div style="display:grid; gap:6px;">
+      <div style="display:flex; gap:10px; align-items:baseline; flex-wrap:wrap;"><h3 style="margin:0">Event timeline</h3>
+        <span class="note" id="brainFilter"></span><button id="brainClear" type="button" class="label">clear filter</button></div>
+      <div class="tablebox"><table><thead><tr><th>Seq</th><th>Tick</th><th>Interface</th><th>From → to</th><th>Status</th><th>Payload (preview)</th></tr></thead>
+        <tbody id="brainEvents"><tr><td colspan="6" class="muted">No run selected.</td></tr></tbody></table></div>
+    </div>
+  </section>
+
+  <section class="panel" style="display:grid; gap:14px;" aria-labelledby="archH" data-view="arch">
+    <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:baseline;">
+      <h2 id="archH">Brain architecture</h2>
+      <span class="note" id="archSrc"></span>
+    </div>
+    <p class="note" style="margin:0">Generated from the live code when each worker starts (<span class="mono">runs/&lt;run&gt;/manifests/</span>).
+      Solid = active · grey dashed = proposed by the work plan, not built. Select a module for its interface, objective and the latest measured numbers.
+      Measurements belong to the run selected in the Run monitor.</p>
+    <div class="arch-grid">
+      <div class="archbox"><svg id="archSvg" viewBox="0 0 900 470" role="img" aria-label="Module graph"></svg></div>
+      <div class="panel archdet" id="archDet"><p class="note">Select a module.</p></div>
+    </div>
+    <h2 style="margin-top:6px">Birth manifest — what the learner is given</h2>
+    <div class="plan-tot" id="endoTot"></div>
+    <div class="tablebox"><table><thead><tr><th>Signal</th><th>Kind</th><th>Used by</th><th>Note</th></tr></thead><tbody id="endoBoundary"></tbody></table></div>
+    <div class="charts" style="grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));">
+      <div><div class="label" style="margin-bottom:4px">Sensors</div>
+        <div class="tablebox"><table><thead><tr><th>Sensor</th><th>Shape</th><th>Units</th><th>Reaches</th></tr></thead><tbody id="endoSensors"></tbody></table></div></div>
+      <div><div class="label" style="margin-bottom:4px">Fixed mechanisms (never learn)</div>
+        <div class="tablebox"><table><thead><tr><th>Mechanism</th><th>Rule</th></tr></thead><tbody id="endoFixed"></tbody></table></div></div>
+      <div><div class="label" style="margin-bottom:4px">Provided at birth vs learned</div>
+        <div class="tablebox"><table><thead><tr><th>Provided</th><th>Must be learned</th></tr></thead><tbody id="endoPL"></tbody></table></div></div>
+      <div><div class="label" style="margin-bottom:4px">Tasks, rewards and termination</div>
+        <div class="tablebox"><table><thead><tr><th>Task</th><th>Reward</th><th>Success</th></tr></thead><tbody id="endoTasks"></tbody></table></div></div>
+    </div>
+  </section>
+
+  <section class="panel" style="display:grid; gap:14px;" aria-labelledby="expH" data-view="exp">
+    <h2 id="expH">Simulation and experiments</h2>
+    <div>
+      <div class="label" style="margin-bottom:4px">Task battery — status judged from the logs</div>
+      <div class="tablebox"><table><thead><tr><th>Task</th><th>Stage</th><th>Status</th><th>Evidence</th></tr></thead><tbody id="expTasks"></tbody></table></div>
+      <p class="note" id="expTest" style="margin:6px 0 0"></p>
+    </div>
+    <div id="expList" style="display:grid; gap:12px;"></div>
+  </section>
+
+  <section class="panel" style="display:grid; gap:12px;" aria-labelledby="apH" data-view="agent">
+    <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:baseline;">
+      <h2 id="apH">Agent perspective</h2>
+      <span class="controls"><label class="label" for="apEp">Episode</label><select id="apEp"></select></span>
+    </div>
+    <p class="note" style="margin:0">One recorded measurement episode, step by step: what the agent had, decided, did and predicted, beside
+      evaluator-only truth it never sees while acting (dashed box). Recorded at each measurement; deterministic policy, no learning.
+      Dreams: none yet (planned P5), so there is no dream mode.</p>
+    <div id="apEmpty" class="note" hidden></div>
+    <div class="ap-vids">
+      <div><div class="label" style="margin-bottom:4px">External camera (for us; the agent never sees this view)</div><video id="apVid" muted playsinline preload="auto"></video></div>
+      <div><div class="label" style="margin-bottom:4px">The agent's own camera, 64×64 (agent-visible)</div><video id="apEye" muted playsinline preload="auto"></video></div>
+    </div>
+    <div class="ap-bar">
+      <button id="apPlay" type="button">Play</button>
+      <select id="apSpeed" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5" selected>0.5×</option><option value="1">1×</option></select>
+      <input type="range" id="apScrub" min="0" max="0" value="0" aria-label="Step">
+      <span class="mono" id="apStepLbl">step –</span>
+    </div>
+    <div class="ap-cols" id="apCols"></div>
+    <div class="archbox"><svg id="apChart" viewBox="0 0 900 170" role="img" aria-label="Distance, reward and prediction over the episode"></svg></div>
+  </section>
+
+  <section class="panel" style="display:grid; gap:12px;" aria-labelledby="histH" data-view="hist">
+    <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:baseline;">
+      <h2 id="histH">Learning history</h2>
+      <span class="controls"><label class="label" for="histRun">Run</label><select id="histRun"></select></span>
+    </div>
+    <div class="plan-tot" id="histSum"></div>
+    <div class="archbox"><svg id="histSvg" viewBox="0 0 1000 300" role="img" aria-label="Learning timeline by action step"></svg></div>
+    <div id="histDet" class="note">Select a mark on the timeline for its details and evidence.</div>
+    <div class="plan-tot" id="histNot"></div>
+    <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+      <label class="label" for="histLane">Show</label>
+      <select id="histLane"><option value="key">key events (no teaching, no periodic checkpoints)</option><option value="all">everything</option>
+        <option value="nights">nights</option><option value="teaching">teaching</option><option value="control">pause / continue</option><option value="checkpoints">checkpoints</option></select>
+    </div>
+    <div class="tablebox"><table><thead><tr><th>Step</th><th>Lane</th><th>Event</th><th>Details</th></tr></thead><tbody id="histRows"></tbody></table></div>
+  </section>
+
+  <div data-view="monitor" style="display:grid; gap:20px; min-width:0;">
+  <header>
+    <div class="title">
+      <h1>DevBrain run monitor</h1>
+      <span id="state" class="pill">loading</span>
+    </div>
+    <div class="controls">
+      <label class="label" for="run">Run</label>
+      <select id="run"></select>
+      <span id="mode" class="label"></span>
+    </div>
+  </header>
+
+  <section class="now">
+    <div class="panel" style="display:grid; gap:10px;">
+      <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+        <h2 id="camTitle">Simulation</h2><span id="camNote" class="label"></span>
+      </div>
+      <div class="cam">
+        <img id="frame" alt="Current simulation frame" hidden>
+        <video id="camclip" muted playsinline loop autoplay controls hidden></video>
+        <div id="camEmpty" class="empty">No frames yet. Frames appear about once a second while a run is training.</div>
+        <div class="overlay" id="camOverlay"></div>
+      </div>
+    </div>
+    <div class="panel" style="display:grid; gap:14px; align-content:start;">
+      <div class="clock">
+        <div><div class="label">Local time</div><div class="big" id="now">--:--:--</div></div>
+        <div><div class="label">Run ends in (estimate)</div><div class="big" id="etaEnd">--</div></div>
+        <div class="stat"><div class="label">Active time / cap</div><div class="v" id="active">--</div><div class="bar"><i id="activeBar" style="width:0"></i></div></div>
+        <div class="stat"><div class="label">Action steps / cap</div><div class="v" id="steps">--</div><div class="bar"><i id="stepsBar" style="width:0"></i></div></div>
+        <div class="stat"><div class="label">Speed</div><div class="v" id="rate">--</div></div>
+        <div class="stat"><div class="label">Next night in</div><div class="v" id="etaNight">--</div></div>
+        <div class="stat"><div class="label">Stage</div><div class="v" id="stage">--</div></div>
+        <div class="stat"><div class="label">Skills acquired</div><div class="v" id="acq">--</div></div>
+      </div>
+      <div>
+        <div class="label" style="margin-bottom:4px">Curriculum (by action steps)</div>
+        <div class="stages" id="stages"></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" style="display:grid; gap:10px;">
+    <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px; align-items:baseline;">
+      <h2>Schedule: estimated vs actual</h2>
+      <span class="note" id="schedNote"></span>
+    </div>
+    <div class="tablebox"><table>
+      <thead><tr><th>Phase</th><th>Stage</th><th>Estimated</th><th>Actual</th><th>Difference</th><th>Status</th></tr></thead>
+      <tbody id="phases"></tbody>
+    </table></div>
+  </section>
+
+  <section class="charts">
+    <div class="panel" style="display:grid; gap:8px;">
+      <h2>Success rate (measurement split)</h2>
+      <canvas id="chSuccess" role="img" aria-label="Success rate over action steps"></canvas>
+      <div class="legend"><span><i style="background:var(--reach)"></i>reach</span><span><i style="background:var(--push)"></i>push</span><span><i style="background:var(--check)"></i>night check (internal validation)</span></div>
+    </div>
+    <div class="panel" style="display:grid; gap:8px;">
+      <h2>Training losses</h2>
+      <canvas id="chLoss" role="img" aria-label="Training losses over action steps"></canvas>
+      <div class="legend"><span><i style="background:var(--push)"></i>motor critic</span><span><i style="background:var(--reach)"></i>world model</span><span><i style="background:var(--check)"></i>selector critic</span></div>
+    </div>
+    <div class="panel" style="display:grid; gap:8px;">
+      <h2>Speed and GPU</h2>
+      <canvas id="chRate" role="img" aria-label="Action steps per second and GPU utilisation"></canvas>
+      <div class="legend"><span><i style="background:var(--accent)"></i>action steps / s</span><span><i style="background:var(--warn)"></i>GPU utilisation % (whole GPU)</span></div>
+    </div>
+  </section>
+
+  <section class="panel" style="display:grid; gap:12px;">
+    <h2>Policy clips at each measurement</h2>
+    <div class="clips" id="clips"></div>
+  </section>
+
+  <section class="panel" style="display:grid; gap:10px;">
+    <h2>Nights</h2>
+    <div class="tablebox"><table>
+      <thead><tr><th>Night</th><th>Step</th><th>Internal check</th><th>Result</th><th>Importance labels (mean y)</th><th>Mean u(e)</th><th>Selector correct</th><th>Windows</th></tr></thead>
+      <tbody id="nights"></tbody>
+    </table></div>
+    <p class="note">Night check = the agent's own end-of-night evaluation on internal-validation seeds; it decides commit or rollback. y &gt; 0.5 means replaying that segment helped more than uniform replay.</p>
+  </section>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let MODE = "api", BUNDLE = null, DATA = null, RUN = null, lastFetch = 0;
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+function fmtDur(s) {
+  if (s == null || !isFinite(s)) return "--";
+  s = Math.max(0, Math.round(s));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h ? `${h}h ${String(m).padStart(2, "0")}m` : m ? `${m}m ${String(r).padStart(2, "0")}s` : `${r}s`;
+}
+const k = (n) => n == null ? "--" : n >= 1000 ? (n / 1000).toFixed(n >= 100000 ? 0 : 1) + "k" : String(n);
+const pct = (x) => x == null ? "--" : Math.round(100 * x) + "%";
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function init() {
+  try {
+    const r = await fetch("api/runs", { cache: "no-store" });
+    if (!r.ok) throw 0;
+    const runs = await r.json();
+    fillRuns(runs.map((x) => x.name));
+  } catch {
+    MODE = "static";
+    BUNDLE = await fetchBundle();
+    fillRuns(Object.keys(BUNDLE.runs));
+  }
+  setModeLabel();
+  $("run").addEventListener("change", () => { RUN = $("run").value; try { localStorage.setItem("devbrain-run", RUN); } catch {} load(); });
+  await load();
+  setInterval(tick, 1000);
+  if (MODE === "api") setInterval(load, 2500);
+  else setInterval(async () => {  // published snapshots are re-exported every few minutes: pick them up
+    try { const b = await fetchBundle(); if (b.exported !== BUNDLE.exported) { BUNDLE = b; setModeLabel(); load(); } } catch {}
+  }, 60000);
+}
+
+async function fetchBundle() { return (await fetch("data.json?t=" + Date.now(), { cache: "no-store" })).json(); }
+function setModeLabel() {
+  $("mode").textContent = MODE === "api" ? "live" : "snapshot " + new Date(BUNDLE.exported * 1000).toLocaleString();
+}
+
+function fillRuns(names) {
+  const sel = $("run");
+  sel.innerHTML = names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  let saved = null; try { saved = localStorage.getItem("devbrain-run"); } catch {}
+  RUN = names.includes(saved) ? saved : names[0];
+  sel.value = RUN;
+}
+
+async function load() {
+  if (!RUN) return;
+  if (MODE === "api") {
+    try { DATA = await (await fetch("api/run?name=" + encodeURIComponent(RUN), { cache: "no-store" })).json(); }
+    catch { return; }
+  } else DATA = BUNDLE.runs[RUN];
+  lastFetch = Date.now();
+  render();
+}
+
+function liveState() { return ["running", "night", "measuring", "checkpointing", "starting"].includes(DATA?.state); }
+
+function tick() {
+  $("now").textContent = new Date().toLocaleTimeString();
+  if (!DATA) return;
+  const drift = liveState() && MODE === "api" ? (Date.now() - lastFetch) / 1000 : 0;
+  const c = DATA.clock;
+  $("etaEnd").textContent = DATA.state === "finished" ? "done" : c.eta_end_s != null ? fmtDur(c.eta_end_s - drift) : "--";
+  $("etaNight").textContent = c.eta_next_night_s != null ? fmtDur(c.eta_next_night_s - drift) : "--";
+}
+
+function render() {
+  const d = DATA, c = d.clock, cn = d.counters || {};
+  const st = $("state"); st.textContent = d.state; st.className = "pill s-" + d.state;
+  $("active").textContent = `${fmtDur(c.active_s)} / ${fmtDur(c.cap_s)}`;
+  $("activeBar").style.width = Math.min(100, 100 * c.active_s / c.cap_s) + "%";
+  $("steps").textContent = `${k(cn.action_steps)} / ${k(d.config.max_steps)}`;
+  $("stepsBar").style.width = Math.min(100, 100 * (cn.action_steps || 0) / d.config.max_steps) + "%";
+  $("rate").textContent = `${c.rate_steps_per_s.toFixed(0)} steps/s`;
+  $("stage").textContent = d.status.stage || "--";
+  const acq = d.status.acquired || {};
+  $("acq").textContent = Object.keys(acq).length ? Object.keys(acq).join(", ") : "none yet";
+  tick();
+  renderCam(); renderStages(); renderPhases(); renderCharts(); renderClips(); renderNights();
+}
+
+function renderCam() {
+  const d = DATA, img = $("frame"), vid = $("camclip"), base = `runs/${encodeURIComponent(d.run)}/live/`;
+  const live = liveState() && MODE === "api" && d.has_frame;
+  const ov = [];
+  if (live) {
+    img.hidden = false; vid.hidden = true; $("camEmpty").hidden = true;
+    img.src = base + "frame.jpg?t=" + Date.now();
+    $("camTitle").textContent = d.state === "night" ? "Night: offline consolidation (no acting)" : "Live simulation";
+    const f = d.frame || {};
+    if (f.task) ov.push(`task ${f.task}`);
+    if (f.episode_step != null) ov.push(`episode step ${f.episode_step}`);
+    if (f.step != null) ov.push(`action step ${k(f.step)}`);
+    $("camNote").textContent = f.t ? `frame ${Math.round(Date.now() / 1000 - f.t)}s old` : "";
+  } else if (d.clips && d.clips.length) {
+    const last = d.clips[d.clips.length - 1];
+    img.hidden = true; $("camEmpty").hidden = true; vid.hidden = false;
+    const src = base + "clips/" + encodeURIComponent(last.file);
+    if (!vid.src.endsWith(src)) vid.src = src;
+    $("camTitle").textContent = "Latest recorded policy clip";
+    $("camNote").textContent = `${last.task}, ${last.tag}, step ${k(last.step)}`;
+    ov.push(`${last.task} success ${pct(last.success_rate)}`);
+  } else if (d.has_frame) {
+    img.hidden = false; vid.hidden = true; $("camEmpty").hidden = true;
+    img.src = base + "frame.jpg";
+    $("camTitle").textContent = "Last simulation frame"; $("camNote").textContent = "";
+  } else {
+    img.hidden = true; vid.hidden = true; $("camEmpty").hidden = false; $("camNote").textContent = "";
+  }
+  $("camOverlay").innerHTML = ov.map((t) => `<span>${esc(t)}</span>`).join("");
+}
+
+function renderStages() {
+  const d = DATA, stages = d.config.stages || [], max = d.config.max_steps, ends = d.stage_ends || [];
+  let start = 0; const segs = [];
+  stages.forEach((s, i) => {
+    const e = ends.find((x) => x.stage === s.name);
+    let end = e ? e.step : Math.min(max, start + (s.max_steps || max));
+    if (i === stages.length - 1) end = max;
+    if (end > start) segs.push({ name: s.name, a: start, b: end, done: !!e });
+    start = end;
+  });
+  const cols = [css("--reach"), css("--push"), css("--check"), css("--accent")];
+  const el = $("stages");
+  el.innerHTML = segs.map((s, i) => `<div class="seg" style="width:${100 * (s.b - s.a) / max}%;background:color-mix(in srgb, ${cols[i % 4]} 22%, transparent)" title="${esc(s.name)}: ${k(s.a)}-${k(s.b)}">${esc(s.name)}</div>`).join("")
+    + `<div class="cursor" style="left:${Math.min(100, 100 * (d.counters.action_steps || 0) / max)}%"></div>`;
+}
+
+function renderPhases() {
+  const rows = DATA.phases.map((p) => {
+    const act = p.actual_s, est = p.est_s;
+    let delta = "";
+    if (act != null && est != null && p.status !== "running" && p.status !== "paused") {
+      const dd = act - est; delta = `<span class="${dd > 0 ? "delta-up" : "delta-down"}">${dd > 0 ? "+" : "-"}${fmtDur(Math.abs(dd))}</span>`;
+    }
+    let status = p.status, cls = "c-" + (status.startsWith("done") ? "done" : status === "beyond budget" ? "beyond" : status);
+    let extra = "";
+    if (p.status === "running" && p.progress != null) extra = `<div class="bar"><i style="width:${Math.round(100 * p.progress)}%"></i></div><span class="label">${fmtDur(p.remaining_s)} left</span>`;
+    const actTxt = act != null ? fmtDur(act) + (p.status === "running" ? " so far" : "") : "";
+    return `<tr class="kind-${p.kind} st-${status.split(" ")[0]}"><td>${esc(p.name)}</td><td class="muted">${esc(p.stage)}</td>
+      <td class="num">${fmtDur(est)}</td><td class="num">${actTxt}</td><td class="num">${delta}</td>
+      <td><span class="chip ${cls}">${esc(status)}</span>${extra}</td></tr>`;
+  });
+  $("phases").innerHTML = rows.join("");
+  const done = DATA.phases.filter((p) => p.actual_s != null && p.status.startsWith("done"));
+  const se = done.reduce((a, p) => a + p.est_s, 0), sa = done.reduce((a, p) => a + p.actual_s, 0);
+  $("schedNote").textContent = done.length ? `Completed phases: estimated ${fmtDur(se)}, actual ${fmtDur(sa)}. Estimates update from the measured speed.` : "Estimates use the measured speed once the run is going.";
+}
+
+function chart(canvas, series, o = {}) {
+  const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  const g = canvas.getContext("2d"); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const pad = { l: 44, r: o.y2 ? 40 : 12, t: 10, b: 26 };
+  const pts = series.flatMap((s) => s.points.filter((p) => !s.axis2));
+  const xs = series.flatMap((s) => s.points.map((p) => p[0]));
+  if (!xs.length) { g.fillStyle = css("--muted"); g.font = "13px " + css("--f-body"); g.fillText("No data yet", pad.l, H / 2); return; }
+  const xMin = o.xMin ?? 0, xMax = Math.max(o.xMax ?? 0, ...xs, 1);
+  let yMin = o.yMin ?? Math.min(...pts.map((p) => p[1])), yMax = o.yMax ?? Math.max(...pts.map((p) => p[1]));
+  if (o.log) { yMin = Math.log10(Math.max(1e-4, yMin)); yMax = Math.log10(Math.max(1e-3, yMax)); }
+  if (yMax - yMin < 1e-9) yMax = yMin + 1;
+  const X = (x) => pad.l + (W - pad.l - pad.r) * (x - xMin) / (xMax - xMin);
+  const Y = (y) => { const v = o.log ? Math.log10(Math.max(1e-4, y)) : y; return pad.t + (H - pad.t - pad.b) * (1 - (v - yMin) / (yMax - yMin)); };
+  g.strokeStyle = css("--line"); g.fillStyle = css("--muted"); g.lineWidth = 1; g.font = "11px " + css("--f-mono");
+  for (let i = 0; i <= 4; i++) {
+    const v = yMin + (yMax - yMin) * i / 4, y = pad.t + (H - pad.t - pad.b) * (1 - i / 4);
+    g.beginPath(); g.moveTo(pad.l, y); g.lineTo(W - pad.r, y); g.stroke();
+    const lab = o.log ? Number(Math.pow(10, v).toPrecision(2)) : o.pct ? Math.round(v * 100) + "%" : Number(v.toPrecision(3));
+    g.fillText(String(lab), 4, y + 4);
+  }
+  for (let i = 0; i <= 4; i++) {
+    const x = xMin + (xMax - xMin) * i / 4;
+    g.textAlign = i === 0 ? "left" : i === 4 ? "right" : "center";
+    g.fillText(k(Math.round(x)), X(x), H - 6);
+  }
+  g.textAlign = "left";
+  if (o.y2) { g.fillStyle = css("--warn"); for (let i = 0; i <= 4; i++) g.fillText(String(Math.round(o.y2 * i / 4)), W - pad.r + 6, pad.t + (H - pad.t - pad.b) * (1 - i / 4) + 4); }
+  for (const s of series) {
+    const Yf = s.axis2 ? (y) => pad.t + (H - pad.t - pad.b) * (1 - y / o.y2) : Y;
+    g.strokeStyle = s.color; g.fillStyle = s.color; g.lineWidth = s.width || 2;
+    if (s.dots) { for (const [x, y] of s.points) { g.beginPath(); g.arc(X(x), Yf(y), 3.5, 0, 7); g.fill(); } continue; }
+    g.beginPath(); s.points.forEach(([x, y], i) => (i ? g.lineTo(X(x), Yf(y)) : g.moveTo(X(x), Yf(y)))); g.stroke();
+    const last = s.points[s.points.length - 1]; if (last) { g.beginPath(); g.arc(X(last[0]), Yf(last[1]), 3, 0, 7); g.fill(); }
+  }
+}
+
+function renderCharts() {
+  const d = DATA, max = d.config.max_steps;
+  const m = d.measures || [];
+  chart($("chSuccess"), [
+    { color: css("--reach"), points: m.map((x) => [x.step, x.results.reach ?? 0]) },
+    { color: css("--push"), points: m.map((x) => [x.step, x.results.push ?? 0]) },
+    { color: css("--check"), dots: true, points: (d.nights || []).flatMap((n) => Object.values(n.check || {}).map((v) => [n.step, v])) },
+  ], { yMin: 0, yMax: 1, pct: true, xMax: Math.max(...m.map((x) => x.step), d.counters.action_steps || 0, 1) });
+  const L = d.losses || [];
+  chart($("chLoss"), [
+    { color: css("--push"), points: L.filter((x) => x.critic_loss != null).map((x) => [x.step, x.critic_loss]) },
+    { color: css("--reach"), points: L.filter((x) => x.wm_loss != null).map((x) => [x.step, x.wm_loss]) },
+    { color: css("--check"), points: L.filter((x) => x.sel_critic_loss != null).map((x) => [x.step, x.sel_critic_loss]) },
+  ], { log: true });
+  const R = d.resources || [];
+  chart($("chRate"), [
+    { color: css("--accent"), points: R.map((x) => [x.step, x.steps_per_s]) },
+    { color: css("--warn"), axis2: true, width: 1.5, points: R.filter((x) => x.gpu_util != null).map((x) => [x.step, x.gpu_util]) },
+  ], { yMin: 0, y2: 100 });
+}
+
+function renderClips() {
+  const d = DATA, base = `runs/${encodeURIComponent(d.run)}/live/clips/`;
+  const clips = (d.clips || []).slice().reverse().slice(0, 12);
+  $("clips").innerHTML = clips.length ? clips.map((c) => `<div class="clip"><video src="${base + encodeURIComponent(c.file)}" muted playsinline loop controls preload="metadata"></video>
+    <div style="display:flex;justify-content:space-between;gap:8px;"><span><b>${esc(c.task)}</b> <span class="muted">${esc(c.tag)}</span></span>
+    <span class="num ${c.success_rate >= 0.8 ? "okv" : c.success_rate === 0 ? "badv" : ""}">${pct(c.success_rate)} success</span></div>
+    <div class="label">step ${k(c.step)}${c.t ? " · " + new Date(c.t * 1000).toLocaleTimeString() : ""}</div></div>`).join("")
+    : `<p class="note">Clips are recorded at every measurement (one episode per task, deterministic policy). Runs started before the dashboard existed have none.</p>`;
+}
+
+function renderNights() {
+  const n = (DATA.nights || []).slice().reverse();
+  $("nights").innerHTML = n.length ? n.map((x) => {
+    const chk = Object.entries(x.check || {}).map(([t, v]) => `${t} ${pct(v)}`).join(", ") || "not verified";
+    const sel = x.selector ? `${pct(x.selector.correct_decisions / Math.max(1, x.selector.decisions))}` : "--";
+    const win = x.windows ? Object.entries(x.windows).filter(([, v]) => v === "locked").map(([m]) => m).join(", ") || "all open" : "--";
+    return `<tr><td class="num">${x.night}</td><td class="num">${k(x.step)}</td><td>${esc(chk)}</td>
+      <td><span class="chip ${x.accepted ? "c-done" : "delta-up"}">${x.accepted ? "committed" : "rolled back"}</span></td>
+      <td class="num">${x.label_y_mean != null ? x.label_y_mean.toFixed(2) : "--"}</td><td class="num">${x.u_mean != null ? x.u_mean.toFixed(2) : "--"}</td>
+      <td class="num">${sel}</td><td>${esc(win)}</td></tr>`;
+  }).join("") : `<tr><td colspan="8" class="muted">No nights yet.</td></tr>`;
+}
+
+// ------------------------------------------------------------------ control strip + diary
+let CTL = null, PENDING = null;
+const TOKEN = document.querySelector('meta[name="devbrain-token"]')?.content || "";
+const STATE_TEXT = { IDLE: "Idle", STARTING: "Starting…", RUNNING: "Running", PAUSE_REQUESTED: "Pause requested — finishing the current step…",
+  CHECKPOINTING: "Saving checkpoint…", PAUSED: "Paused", RESUMING: "Continuing…", STOPPING: "Stopping…", STOPPED: "Stopped", ERROR: "Error" };
+const ACTION_TEXT = { start: "Start", pause: "Pause", continue: "Continue", stop: "Stop", pc_in_use_on: "PC in use on",
+  pc_in_use_off: "PC in use off", auto_on: "Automatic mode on", auto_off: "Automatic mode off", auto_pause: "Automatic pause", auto_continue: "Automatic continue" };
+const ago = (utcStr) => utcStr ? fmtDur((Date.now() - Date.parse(utcStr)) / 1000) + " ago" : "--";
+
+async function initControl() {
+  if (MODE !== "api") {
+    const rt = BUNDLE && BUNDLE.runtime;
+    $("ctl").hidden = false;
+    $("btns").hidden = true;
+    $("snapNote").hidden = false;
+    $("snapNote").textContent = "Published snapshot: shows the recorded state only. Pause / Continue work on the home PC's local dashboard.";
+    if (rt) { CTL = rt; renderCtl(); } else $("rState").textContent = "state not recorded in this snapshot";
+    renderDiary((BUNDLE && BUNDLE.diary) || []);
+    return;
+  }
+  $("ctl").hidden = false;
+  $("bPause").onclick = () => send("pause");
+  $("bContinue").onclick = () => {
+    const sel = RUN && CTL && RUN !== CTL.active_run && !CTL.worker_pid ? RUN : null;
+    send("continue", sel ? { run: sel } : {});
+  };
+  $("bStop").onclick = () => confirm("Stop saves the run and ends this session. Automatic mode will not restart it; you can still press Continue later. Stop now?") && send("stop");
+  $("bPc").onclick = () => send(CTL?.holds?.pc_in_use ? "pc_in_use_off" : "pc_in_use_on");
+  $("bAuto").onclick = () => send(CTL?.auto_mode ? "auto_off" : "auto_on", { idle_delay_minutes: Number($("idleMin").value) || 10 });
+  $("bStart").onclick = () => {
+    const cfg = $("cfgSel").value;
+    confirm(`Start a NEW run from ${cfg}? The current run keeps its checkpoints and can be continued later.`) && send("start", { config: cfg });
+  };
+  await pollState();
+  setInterval(pollState, 1500);
+}
+
+async function pollState() {
+  try {
+    const r = await fetch("api/state", { cache: "no-store" });
+    CTL = await r.json();
+  } catch { $("rState").textContent = "Dashboard server unreachable"; return; }
+  if (PENDING) {
+    try {
+      const c = await (await fetch("api/commands?id=" + encodeURIComponent(PENDING.id), { cache: "no-store" })).json();
+      if (c && c.result && c.result !== "requested") { PENDING.done = c; }
+    } catch {}
+  }
+  renderCtl();
+  renderDiary(CTL.diary || []);
+  if (CTL.runs && !CTL.runs.every((n) => [...$("run").options].some((o) => o.value === n))) {  // a new run appeared
+    const keep = RUN; fillRuns(CTL.runs); if (CTL.runs.includes(keep)) { RUN = keep; $("run").value = keep; }
+  }
+}
+
+function renderCtl() {
+  const s = CTL; if (!s) return;
+  const st = s.runtime_state;
+  $("ctl").className = "panel ctl k-" + st;
+  $("rState").textContent = STATE_TEXT[st] || st;
+  $("rRun").textContent = s.active_run ? "run " + s.active_run : "no active run";
+  $("rReason").textContent = s.pause_reason ? "· " + s.pause_reason : "";
+  const c = s.counters || {}, ck = s.checkpoint, res = s.resources || {}, a = s.auto || {};
+  const facts = [
+    ["training", s.training_permitted ? "permitted" : "held (" + s.blockers.join(", ") + ")"],
+    ["checkpoint", ck ? `${ck.id} · ${ck.valid ? "valid" : "INVALID"} · ${ck.time ? new Date(ck.time * 1000).toLocaleTimeString() : ""}` : "none"],
+    ["saved steps", c.action_steps != null ? k(c.action_steps) : "--"], ["updates", c.day_updates != null ? k(c.day_updates) : "--"],
+    ["nights", c.nights ?? "--"],
+    ["worker", s.worker_pid ? "pid " + s.worker_pid : "not running"],
+    ["GPU", res.gpu_util != null && s.worker_pid ? res.gpu_util + "%" : "--"],
+    ["VRAM reserved", res.torch_reserved_mb != null && s.worker_pid ? res.torch_reserved_mb + " MB" : "--"],
+    ["heartbeat", s.worker_pid ? (s.worker_heartbeat_age_s != null ? fmtDur(s.worker_heartbeat_age_s) + " ago" : "--") : "--"],
+    ["auto", s.auto_mode ? `on · ${s.idle_delay_minutes} min idle · ${(a.blockers || []).length ? "blocked: " + a.blockers.join(", ") : "clear " + fmtDur(a.clear_for_s)}` : "off"],
+  ];
+  if (s.budget) facts.push(["budget", `${k(s.budget.max_steps)} steps / ${s.budget.max_minutes} min`]);
+  $("rFacts").innerHTML = facts.map(([k2, v]) => `<span><span class="muted">${esc(k2)}</span> <b>${esc(v)}</b></span>`).join("");
+  if (MODE !== "api") return;
+  const busy = !!s.inflight, running = !!s.worker_pid;
+  const selOther = RUN && RUN !== s.active_run && !running;
+  const set = (id, en, why) => { const b = $(id); b.disabled = !en; b.title = en ? "" : why; };
+  set("bPause", running || ["STARTING", "RESUMING"].includes(st), "Nothing is running");
+  set("bContinue", !busy && !running && (s.active_run || selOther) && !s.holds.pc_in_use,
+    s.holds.pc_in_use ? "Clear 'PC in use' first" : running ? "Already running" : busy ? "Another command is in progress" : "No run to continue");
+  $("bContinue").textContent = selOther ? `Continue ${RUN}` : "Continue";
+  set("bStop", !!s.active_run && st !== "STOPPED" && !s.holds.stopped, "Already stopped");
+  set("bStart", !busy && !running, running ? "Pause or stop the current run first" : "Another command is in progress");
+  $("bPc").setAttribute("aria-pressed", String(!!s.holds.pc_in_use));
+  $("bPc").textContent = s.holds.pc_in_use ? "PC in use: ON (click to clear)" : "PC in use";
+  $("bAuto").setAttribute("aria-pressed", String(!!s.auto_mode));
+  $("bAuto").textContent = s.auto_mode ? "Automatic mode: ON" : "Automatic mode: off";
+  if (document.activeElement !== $("idleMin")) $("idleMin").value = s.idle_delay_minutes ?? 10;
+  const cfgs = s.configs || [];
+  if ($("cfgSel").options.length !== cfgs.length) {
+    $("cfgSel").innerHTML = cfgs.map((x) => `<option ${x.endsWith("home_pilot_v2.yaml") ? "selected" : ""}>${esc(x)}</option>`).join("");
+  }
+  const m = $("cmdMsg");
+  if (PENDING) {
+    m.hidden = false;
+    if (PENDING.done) {
+      const d = PENDING.done;
+      m.className = "cmdmsg r-" + d.result;
+      m.textContent = `${ACTION_TEXT[d.action] || d.action}: ${d.result.toUpperCase()} after ${d.duration_s?.toFixed(1)} s — ${d.message}`;
+    } else {
+      m.className = "cmdmsg";
+      m.textContent = `${ACTION_TEXT[PENDING.action] || PENDING.action} requested ${fmtDur((Date.now() - PENDING.t) / 1000)} ago — now: ${STATE_TEXT[st] || st}`;
+    }
+  } else if (s.last_command) {
+    const d = s.last_command; m.hidden = false; m.className = "cmdmsg r-" + d.result;
+    m.textContent = `Last command (${d.requester}, ${ago(d.applied_utc || d.requested_utc)}): ${ACTION_TEXT[d.action] || d.action} — ${d.result.toUpperCase()}: ${d.message || ""}`;
+  }
+}
+
+async function send(action, params = {}) {
+  const key = (crypto.randomUUID && crypto.randomUUID()) || String(Math.random()).slice(2);
+  PENDING = { action, t: Date.now(), id: null };
+  renderCtl();
+  try {
+    const r = await fetch("api/commands", { method: "POST", headers: { "Content-Type": "application/json", "X-DevBrain-Token": TOKEN },
+      body: JSON.stringify({ action, params, idempotency_key: key, expected_revision: CTL?.revision }) });
+    const j = await r.json();
+    if (!r.ok) { PENDING.done = { action, result: "failed", message: j.error || r.statusText, duration_s: 0 }; }
+    else PENDING.id = j.command_id;
+  } catch (e) { PENDING.done = { action, result: "failed", message: "could not reach the dashboard server", duration_s: 0 }; }
+  renderCtl();
+  pollState();
+}
+
+function renderDiary(list) {
+  if (!list.length) { $("diary").innerHTML = `<p class="note">No diary entries yet.</p>`; return; }
+  $("diary").innerHTML = list.slice(0, 30).map((e) => `<article class="entry t-${esc(e.type)}" id="${esc(e.entry_id)}">
+    <div class="label">${esc(e.type)} · ${new Date(e.created_utc).toLocaleString()} · ${esc(e.author)}${e.run_id ? " · run " + esc(e.run_id) : ""}${e.correction_of ? " · corrects " + esc(e.correction_of) : ""}</div>
+    ${e.title ? `<h2 style="margin-top:4px">${esc(e.title)}</h2>` : ""}<p>${esc(e.text)}</p>
+    ${(e.evidence_refs || []).length ? `<div class="note">Evidence: ${e.evidence_refs.map((x) => `<span class="mono">${esc(x)}</span>`).join(", ")}</div>` : ""}</article>`).join("");
+}
+
+// ------------------------------------------------------------------ work plan & status
+let PLAN = null, PLAN_MTIME = null;
+const LV_TXT = { yes: "yes", partial: "partial", no: "no", "n/a": "n/a" };
+const lv = (v, label) => `<span class="lv lv-${v === "n/a" ? "na" : esc(v)}" title="${esc(label)}: ${esc(v)}">${esc(LV_TXT[v] || v)}</span>`;
+const ST_TXT = { done: "done", in_progress: "in progress", open: "open", blocked: "blocked" };
+
+async function loadPlan() {
+  try {
+    const sel = $("planSel").value || "infra_v2";
+    const p = MODE === "api" ? await (await fetch("api/plan?plan=" + encodeURIComponent(sel), { cache: "no-store" })).json()
+                             : (BUNDLE && ((BUNDLE.plans && BUNDLE.plans[sel]) || BUNDLE.plan));
+    if (!p) { $("planTot").textContent = "No work-plan status in this snapshot."; return; }
+    const key = (p.plan_id || sel) + ":" + p.file_mtime;
+    if (key === PLAN_MTIME && PLAN) return;  // unchanged: keep open/closed state
+    PLAN = p; PLAN_MTIME = key; renderPlan();
+  } catch { $("planTot").textContent = "Work-plan status unavailable."; }
+}
+
+function evLink(e) {
+  return MODE === "api" ? `<a href="evidence/${e.split("/").map(encodeURIComponent).join("/")}" target="_blank" rel="noopener">${esc(e)}</a>`
+                        : `<span class="mono">${esc(e)}</span>`;
+}
+
+function renderPlan() {
+  const p = PLAN, t = p.totals || {}, onlyMe = $("planNeeds").checked;
+  $("planSrc").textContent = p.source_file || "docs/workplan_status.yaml";
+  $("planTot").innerHTML = `<span class="st st-done">${t.done ?? 0} done</span><span class="st st-in_progress">${t.in_progress ?? 0} in progress</span>
+    <span class="st st-open">${t.open ?? 0} open</span>${t.blocked ? `<span class="st st-blocked">${t.blocked} blocked</span>` : ""}
+    <span class="needs">${t.needs_user ?? 0} need you at the PC</span><span class="muted">updated ${esc(p.updated || "")}</span>
+    ${(p.errors || []).length ? `<span class="badv">status file has ${p.errors.length} problem(s): ${esc(p.errors.slice(0, 3).join("; "))}</span>` : ""}`;
+  $("pillars").innerHTML = (p.pillars || []).map((x) => `<tr><td class="num">${x.id}</td><td>${esc(x.name)}</td>
+    <td>${lv(x.implemented, "implemented")}</td><td>${lv(x.exercised, "exercised")}</td><td>${lv(x.benefit, "benefit")}</td>
+    <td class="muted">${esc(x.note || "")}</td></tr>`).join("");
+  const firstOpen = (p.phases || []).find((ph) => ph.counts && ph.counts.done < ph.total);
+  const openNow = new Set([...document.querySelectorAll("details.phase[data-id][open]")].map((d) => d.dataset.id));
+  $("phases2").innerHTML = (p.phases || []).map((ph) => {
+    const steps = (ph.steps || []).filter((s) => !onlyMe || s.needs_user);
+    if (onlyMe && !steps.length) return "";
+    const c = ph.counts || {}, tot = ph.total || 1;
+    const isOpen = onlyMe || openNow.has(ph.id) || (!openNow.size && firstOpen && firstOpen.id === ph.id);
+    const rows = steps.map((s) => `<tr><td class="num">${esc(s.id)}</td>
+      <td class="steptitle">${esc(s.title)}${s.needs_user ? ` <span class="needs">needs you</span>` : ""}
+        ${s.note ? `<div class="sub">${esc(s.note)}</div>` : ""}
+        ${(s.evidence || []).length ? `<div class="sub">Evidence: ${s.evidence.map(evLink).join(", ")}</div>` : ""}</td>
+      <td><span class="st st-${esc(s.status)}">${esc(ST_TXT[s.status] || s.status)}</span></td>
+      <td>${lv(s.implemented || "no", "implemented")}</td><td>${lv(s.exercised || "no", "exercised")}</td><td>${lv(s.benefit || "no", "benefit")}</td></tr>`).join("");
+    return `<details class="phase" data-id="${esc(ph.id)}" ${isOpen ? "open" : ""}>
+      <summary><span class="ph-title"><span class="mono">${esc(ph.id)}</span>${esc(ph.title)} <span class="label">PDF p${esc(ph.pages || "")}</span></span>
+        <span class="ph-bar" role="img" aria-label="${c.done} of ${tot} steps done"><i class="d" style="width:${100 * c.done / tot}%"></i><i class="p" style="width:${100 * c.in_progress / tot}%"></i></span>
+        <span class="label">${c.done}/${tot} done${c.in_progress ? ` · ${c.in_progress} in progress` : ""}</span>
+        <span class="ph-goal">${esc(ph.goal || "")}${ph.gate ? ` <b>Gate:</b> ${esc(ph.gate)}` : ""}</span></summary>
+      <div class="tablebox"><table><thead><tr><th>Step</th><th>What</th><th>Status</th><th>Implemented</th><th>Exercised</th><th>Benefit</th></tr></thead>
+      <tbody>${rows}</tbody></table></div></details>`;
+  }).join("");
+}
+
+// ------------------------------------------------------------------ brain & world maps (pretrained WP3)
+let BRAIN = null, BSUM = null, BSEL = null, BFILTER = {}, BRAIN_WIRED = false;
+const BW = 222, BH = 66, GX = 16, GY = 66, DX = 252, DY = 96;
+const STATUS_TXT = { active: "active", warning: "warning", idle: "idle", unavailable: "unavailable", partial: "partial", terminal: "" };
+
+function brainRunParts() {
+  const v = $("brainRun").value || ""; const i = v.indexOf("/");
+  return i < 0 ? null : { run: v.slice(0, i), log: v.slice(i + 1) };
+}
+function bq(p) { return `run=${encodeURIComponent(p.run)}&log=${encodeURIComponent(p.log)}`; }
+
+async function loadBrain() {
+  if (!BRAIN_WIRED) {
+    BRAIN_WIRED = true;
+    $("brainRun").addEventListener("change", async () => { await loadBrainRun(); renderBrain(); });
+    $("brainClear").addEventListener("click", () => { BFILTER = {}; BSEL = null; renderBrain(); loadBrainEvents(); });
+  }
+  try {
+    if (MODE === "api") BRAIN = await (await fetch("api/brain", { cache: "no-store" })).json();
+    else { const b = BUNDLE && BUNDLE.brain; BRAIN = b && b.overview; BSUM = b && b.summary; }
+    if (!BRAIN || BRAIN.error) { $("brainIns").innerHTML = '<p class="note">No brain map in this view.</p>'; return; }
+    const keep = $("brainRun").value;
+    const opts = (BRAIN.runs || []).flatMap((r) => r.logs.map((l) => `${r.run}/${l}`));
+    $("brainRun").innerHTML = opts.length ? opts.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join("")
+                                          : '<option value="">(no recorded run yet)</option>';
+    if (keep && opts.includes(keep)) $("brainRun").value = keep;
+    if (MODE === "api") await loadBrainRun();
+    renderBrain();
+  } catch (e) { $("brainIns").innerHTML = `<p class="badv">Brain map unavailable: ${esc(String(e))}</p>`; }
+}
+
+async function loadBrainRun() {
+  const p = brainRunParts();
+  if (MODE === "api") BSUM = p ? await (await fetch("api/brain/summary?" + bq(p), { cache: "no-store" })).json() : null;
+  await loadBrainEvents();
+}
+
+function nodeBox(id) {
+  if (id === "sensors") return { x: GX + DX - 12, y: 6, w: BW + 24, h: 36 };
+  if (id === "body") return { x: GX + DX - 12, y: GY + 6 * DY + 4, w: BW + 24, h: 36 };
+  for (let r = 0; r < BRAIN.grid.length; r++) {
+    const c = BRAIN.grid[r].indexOf(id);
+    if (c >= 0) return { x: GX + c * DX, y: GY + r * DY, w: BW, h: BH };
+  }
+  return null;
+}
+function modStatus(id) {
+  const m = BRAIN.modules.find((x) => x.id === id);
+  if (!m) return "terminal";
+  if (BSUM && BSUM.status) return BSUM.status[id] || "idle";
+  return m.plan === "gray" ? "unavailable" : "idle";
+}
+function hashOff(s) { let h = 0; for (const ch of s) h = (h * 31 + ch.charCodeAt(0)) % 997; return (h % 7 - 3) * 9; }
+
+function renderBrain() {
+  if (!BRAIN) return;
+  $("brainLegend").innerHTML = [["active", "good", "active: messages in this run"], ["warning", "warn", "warning: rejections"],
+    ["idle", "reach", "idle: planned, silent"], ["unavailable", "muted", "unavailable: deferred"]]
+    .map(([k, c, t]) => `<span class="chip"><i style="background:color-mix(in srgb, var(--${c}) 30%, var(--surface))"></i>${esc(t)}</span>`).join("")
+    + (BSUM ? `<span class="chip">run: ${esc(BSUM.run)} · ${BSUM.events} events · ticks ${esc((BSUM.ticks || []).join("–"))}</span>` : "");
+  const W = GX * 2 + 2 * DX + BW, H = GY + 6 * DY + 48;
+  const svg = $("brainSvg"); svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("width", W); svg.setAttribute("height", H);
+  const edges = [];
+  for (const [cid, c] of Object.entries(BRAIN.contracts)) {
+    for (const s of c.producers) for (const d of c.consumers) {
+      if (s === d) continue;
+      const a = nodeBox(s), b = nodeBox(d); if (!a || !b) continue;
+      const obs = !!(BSUM && BSUM.contracts[cid] && BSUM.contracts[cid].routes[`${s}->${d}`]);
+      const sel = BSEL && BSEL.kind === "edge" && BSEL.cid === cid;
+      const x1 = a.x + a.w / 2, y1 = a.y + a.h / 2, x2 = b.x + b.w / 2, y2 = b.y + b.h / 2;
+      const mx = (x1 + x2) / 2 + hashOff(cid + s) * (y1 === y2 ? 0 : 1), my = (y1 + y2) / 2 + hashOff(cid + d) * (x1 === x2 ? 0 : 1) + (y1 === y2 ? 26 : 0);
+      edges.push(`<path class="bedge${obs ? " obs" : ""}${sel ? " sel" : ""}" data-cid="${cid}" data-s="${esc(s)}" data-d="${esc(d)}" d="M${x1},${y1} Q${mx},${my} ${x2},${y2}"><title>${cid} ${esc(s)} → ${esc(d)}${obs ? " (carried messages)" : " (declared)"}</title></path>`);
+    }
+  }
+  const nodes = [];
+  for (const id of ["sensors", "body", ...BRAIN.grid.flat()]) {
+    const b = nodeBox(id), m = BRAIN.modules.find((x) => x.id === id), st = modStatus(id);
+    const sel = BSEL && BSEL.kind === "node" && BSEL.id === id;
+    const title = m ? `${id} ${m.name}` : (id === "sensors" ? "Sensors (cameras, body)" : "Body (executed command)");
+    const sub = m ? (m.implementation || "").slice(0, 38) : (id === "sensors" ? "I01 frames + body state" : "fixed controller output");
+    const status = m ? `${STATUS_TXT[st]} · plan ${m.plan}` : "";
+    nodes.push(`<g class="bnode k-${m ? st : "terminal"}${sel ? " sel" : ""}" data-id="${id}" tabindex="0" role="button" aria-label="${esc(title)} ${esc(status)}">
+      <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="8"></rect>
+      <text x="${b.x + 10}" y="${b.y + 18}" font-weight="600">${esc(title)}</text>
+      <text class="sub" x="${b.x + 10}" y="${b.y + 34}">${esc(sub)}</text>
+      ${m ? `<text class="sub" x="${b.x + 10}" y="${b.y + 52}">${esc(status)}</text>` : ""}</g>`);
+  }
+  svg.innerHTML = `<g>${edges.join("")}</g><g>${nodes.join("")}</g>`;
+  svg.querySelectorAll(".bnode").forEach((g) => {
+    g.addEventListener("click", () => selectNode(g.dataset.id));
+    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); selectNode(g.dataset.id); } });
+  });
+  svg.querySelectorAll(".bedge").forEach((p) => p.addEventListener("click", () => selectEdge(p.dataset.cid, p.dataset.s, p.dataset.d)));
+  renderWorld();
+  $("brainFilter").textContent = BFILTER.module ? `filtered: module ${BFILTER.module}` : BFILTER.contract ? `filtered: interface ${BFILTER.contract}` : "all events (latest 200)";
+}
+
+function renderWorld() {
+  const P = { student: [300, 120], world: [40, 120], parent: [60, 20], teacher: [300, 18], curriculum: [540, 20],
+              peer: [560, 120], evaluator: [540, 222], scientist: [300, 226], operator: [60, 222] };
+  const RW = 170, RH = 50, svg = $("worldSvg");
+  svg.setAttribute("viewBox", "0 0 760 290"); svg.setAttribute("width", 760); svg.setAttribute("height", 290);
+  const roles = Object.fromEntries((BRAIN.roles || []).map((r) => [r.id, r]));
+  const c = (id) => [P[id][0] + RW / 2, P[id][1] + RH / 2];
+  const lines = (BRAIN.role_edges || []).map(([a, b, label]) => {
+    const [x1, y1] = c(a), [x2, y2] = c(b), cls = label === "evidence" ? " evid" : label === "control" ? " ctl" : "";
+    return `<line class="wedge${cls}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" marker-end="url(#warr)"></line>
+      <text class="wlabel" x="${(x1 + x2) / 2 + 4}" y="${(y1 + y2) / 2 - 4}">${esc(label)}</text>`;
+  });
+  const boxes = Object.keys(P).map((id) => {
+    const base = roles[id] || { name: id, status: "unavailable", note: "" }, [x, y] = P[id];
+    // status from the selected run's events when a run is loaded; the declared status otherwise
+    const r = Object.assign({}, base, BSUM && BSUM.roles ? { status: BSUM.roles[id] || "unavailable" } : {});
+    return `<g class="bnode k-${r.status}" data-role="${id}" tabindex="0" role="button" aria-label="${esc(r.name)}: ${esc(r.status)}">
+      <rect x="${x}" y="${y}" width="${RW}" height="${RH}" rx="8"></rect>
+      <text x="${x + 8}" y="${y + 19}" font-weight="600">${esc(r.name)}</text>
+      <text class="sub" x="${x + 8}" y="${y + 37}">${esc(r.status)}${r.note ? " · " + esc(r.note.slice(0, 26)) : ""}</text></g>`;
+  });
+  svg.innerHTML = `<defs><marker id="warr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"></path></marker></defs>${lines.join("")}${boxes.join("")}`;
+  svg.querySelectorAll("[data-role]").forEach((g) => g.addEventListener("click", () => {
+    const r = roles[g.dataset.role] || {}, live = BSUM && BSUM.roles ? BSUM.roles[g.dataset.role] : null;
+    $("brainIns").innerHTML = `<h3>${esc(r.name || g.dataset.role)}</h3><p>Status: <b>${esc(live || r.status || "unavailable")}</b>${live ? " (from this run's events)" : " (declared; no run loaded)"}</p><p class="note">${esc(r.note || "")}</p>
+      <p class="note">Every influence on the student has an explicit interface and information budget; evaluation and the scientist observe without becoming hidden tutors (plan section 14).</p>`;
+  }));
+}
+
+function selectNode(id) {
+  BSEL = { kind: "node", id };
+  const m = BRAIN.modules.find((x) => x.id === id);
+  if (!m) {
+    $("brainIns").innerHTML = `<h3>${esc(id)}</h3><p class="note">${id === "sensors" ? "Cameras and body sensors. They publish I01 (frames as content-addressed artifacts, body state, sensor mask) each tick." : "The body executes only the limited command from B15 (I06). With no valid command it holds and logs the reason."}</p>`;
+    BFILTER = { module: id }; renderBrain(); loadBrainEvents(); return;
+  }
+  const st = modStatus(id), cnt = (BSUM && BSUM.modules[id]) || null;
+  const model = m.model ? BRAIN.models[m.model] : null, shared = m.model ? BRAIN.shared_models[m.model] : null;
+  const ins = Object.entries(BRAIN.contracts).filter(([, c]) => c.consumers.includes(id)).map(([k]) => k);
+  const outs = Object.entries(BRAIN.contracts).filter(([, c]) => c.producers.includes(id)).map(([k]) => k);
+  const link = (k) => `<a class="ev" data-cid="${k}">${k}</a>`;
+  $("brainIns").innerHTML = `<h3>${esc(id)} ${esc(m.name)}</h3>
+    <dl class="archdet">
+      <dt>Status (recorded)</dt><dd><b>${esc(STATUS_TXT[st])}</b>${cnt ? ` · sent ${cnt.sent} · received ${cnt.received} · rejected ${cnt.rejected} · expired ${cnt.expired}` : " · no messages in this run"}</dd>
+      <dt>Plan colour</dt><dd>${esc(m.plan)} (intent only)</dd>
+      <dt>Anatomical inspiration</dt><dd>${esc(m.inspiration)}</dd>
+      <dt>Implementation</dt><dd>${esc(m.implementation)}</dd>
+      ${model ? `<dt>Model</dt><dd>${esc(model.repo || "")}@${esc(model.revision || "")} · ${esc(model.status || "")}</dd>` : ""}
+      ${shared ? `<dt>Shared dependency</dt><dd>${esc(shared.join(", "))} use the same model</dd>` : ""}
+      <dt>Reads</dt><dd>${ins.map(link).join(" ") || "—"}</dd>
+      <dt>Writes</dt><dd>${outs.map(link).join(" ") || "—"}</dd>
+    </dl><p class="note">Timeline below is filtered to ${esc(id)}.</p>`;
+  $("brainIns").querySelectorAll("a.ev[data-cid]").forEach((a) => a.addEventListener("click", () => selectEdge(a.dataset.cid)));
+  BFILTER = { module: id }; renderBrain(); loadBrainEvents();
+}
+
+async function selectEdge(cid, s, d) {
+  BSEL = { kind: "edge", cid };
+  const c = BRAIN.contracts[cid], i = (BRAIN.interfaces || []).find((x) => x.id === cid) || {};
+  const cs = BSUM && BSUM.contracts[cid];
+  const fields = Object.entries(c.fields).map(([k, v]) => `${k}: ${v}`).join("\n");
+  let sample = "";
+  const p = brainRunParts();
+  if (MODE === "api" && p && cs) {
+    const r = await (await fetch(`api/brain/events?${bq(p)}&contract=${cid}&tail=1`)).json();
+    const e = r.rows && r.rows[0];
+    if (e) sample = `<dt>Latest message</dt><dd><a class="ev" data-id="${esc(e.event_id)}">${esc(e.event_id)}</a> · tick ${e.t_capture}→${e.t_ready} · ${esc(e.status)}<pre>${esc(e.preview)}</pre></dd>`;
+  }
+  $("brainIns").innerHTML = `<h3>${esc(cid)} ${esc(c.producers.join("/"))} → ${esc(c.consumers.join(", "))}</h3>
+    <dl class="archdet">
+      <dt>Payload</dt><dd>${esc(i.payload || "")}</dd>
+      <dt>Schema</dt><dd><pre>${esc(fields)}</pre></dd>
+      <dt>Validity</dt><dd>${c.max_age == null ? "no expiry (until replaced or cancelled)" : `expires after ${c.max_age} tick(s)`} · ${esc(i.cadence || "")}</dd>
+      <dt>In this run</dt><dd>${cs ? `${cs.messages} messages · consumed ${cs.consumed} · expired ${cs.expired} · rejected ${cs.rejected}<br>routes: ${esc(Object.entries(cs.routes).map(([k, v]) => `${k} (${v})`).join(", "))}` : "no messages"}</dd>
+      ${sample}
+    </dl>`;
+  $("brainIns").querySelectorAll("a.ev[data-id]").forEach((a) => a.addEventListener("click", () => openEvent(a.dataset.id)));
+  BFILTER = { contract: cid }; renderBrain(); loadBrainEvents();
+}
+
+async function loadBrainEvents() {
+  const tb = $("brainEvents"), p = brainRunParts();
+  if (MODE !== "api") { tb.innerHTML = '<tr><td colspan="6" class="muted">Event-level detail is available on the local dashboard only (raw messages stay on the PC).</td></tr>'; return; }
+  if (!p) { tb.innerHTML = '<tr><td colspan="6" class="muted">No recorded run yet.</td></tr>'; return; }
+  const f = (BFILTER.module ? `&module=${encodeURIComponent(BFILTER.module)}` : "") + (BFILTER.contract ? `&contract=${BFILTER.contract}` : "");
+  const r = await (await fetch(`api/brain/events?${bq(p)}${f}&tail=200`, { cache: "no-store" })).json();
+  tb.innerHTML = (r.rows || []).slice().reverse().map((e) => `<tr data-id="${esc(e.event_id)}"><td class="num">${e.seq}</td><td class="num">${e.t_capture}${e.t_ready !== e.t_capture ? "→" + e.t_ready : ""}</td>
+    <td class="mono">${esc(e.contract)}</td><td>${esc(e.source)} → ${esc(e.destination)}</td>
+    <td class="${e.status === "rejected" ? "badv" : e.status === "expired" ? "muted" : ""}">${esc(e.status)}</td><td class="mono muted">${esc(e.preview)}</td></tr>`).join("")
+    || '<tr><td colspan="6" class="muted">No events match.</td></tr>';
+  tb.querySelectorAll("tr[data-id]").forEach((tr) => tr.addEventListener("click", () => openEvent(tr.dataset.id)));
+}
+
+async function openEvent(id) {
+  const p = brainRunParts(); if (!p) return;
+  const r = await (await fetch(`api/brain/event?${bq(p)}&id=${encodeURIComponent(id)}`, { cache: "no-store" })).json();
+  if (r.error) { $("brainIns").innerHTML = `<p class="badv">${esc(r.error)}</p>`; return; }
+  const e = r.event, ack = (r.acks || [])[0];
+  const chain = (r.causal_parents || []).map((x) => `<li><a class="ev" data-id="${esc(x.event_id)}">${esc(x.contract)} from ${esc(x.source)} (tick ${x.t_capture})</a></li>`).join("");
+  const kids = (r.children || []).map((x) => `<li><a class="ev" data-id="${esc(x.event_id)}">${esc(x.contract)} ${esc(x.source)} → ${esc(x.destination)}</a></li>`).join("");
+  $("brainIns").innerHTML = `<h3>${esc(e.contract)} · ${esc(e.source_module)} → ${esc(e.destination_module)}</h3>
+    <dl class="archdet">
+      <dt>Event</dt><dd class="mono">${esc(e.event_id)}</dd>
+      <dt>Status</dt><dd><b>${esc(ack ? ack.status : e.status)}</b> · origin ${esc(e.origin)}${(e.reject_reasons || []).length ? `<br><span class="badv">${esc(e.reject_reasons.join("; "))}</span>` : ""}</dd>
+      <dt>Simulated time</dt><dd>captured ${e.t_capture_sim} · ready ${e.t_ready_sim} · consumed ${ack && ack.t_consume_sim != null ? ack.t_consume_sim : "—"} (ticks)</dd>
+      ${e.model_revision ? `<dt>Model</dt><dd>${esc(e.model_revision)}</dd>` : ""}
+      <dt>Payload</dt><dd><pre>${esc(JSON.stringify(e.payload, null, 1).slice(0, 4000))}</pre></dd>
+      <dt>Caused by</dt><dd>${chain ? `<ol>${chain}</ol>` : "—"}</dd>
+      <dt>Led to</dt><dd>${kids ? `<ul>${kids}</ul>` : "—"}</dd>
+    </dl>`;
+  $("brainIns").querySelectorAll("a.ev[data-id]").forEach((a) => a.addEventListener("click", () => openEvent(a.dataset.id)));
+}
+
+// ------------------------------------------------------------------ views (deep-linkable: #view=arch)
+const VIEWS = ["diary", "plan", "brain", "arch", "exp", "agent", "hist", "monitor"];
+function hashParam(k) { const m = location.hash.match(new RegExp("[#&]" + k + "=([^&]+)")); return m ? decodeURIComponent(m[1]) : null; }
+function currentView() { const v = hashParam("view"); return VIEWS.includes(v) ? v : "diary"; }
+function setHash(view, run) {  // stable deep links: #view=hist&run=<run>
+  const h = "#view=" + view + (run ? "&run=" + encodeURIComponent(run) : "");
+  if (location.hash !== h) history.replaceState(null, "", h);
+}
+function selectRun(name) {
+  if (!name || name === RUN || ![...$("run").options].some((o) => o.value === name)) return;
+  RUN = name; $("run").value = name; try { localStorage.setItem("devbrain-run", RUN); } catch {}
+  load();
+}
+function showView() {
+  const v = currentView();
+  const hr = hashParam("run"); if (hr) selectRun(hr);
+  document.querySelectorAll("[data-view]").forEach((el) => { el.hidden = el.dataset.view !== v; });
+  document.querySelectorAll("nav.views a").forEach((a) => {
+    if (a.dataset.v === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    a.href = "#view=" + a.dataset.v + (RUN ? "&run=" + encodeURIComponent(RUN) : "");
+  });
+  setHash(v, RUN);
+  if (v === "monitor" && DATA) renderCharts();
+  if (v === "arch") loadArch();
+  if (v === "brain") loadBrain();
+  if (v === "exp") loadExp();
+  if (v === "hist") loadHist();
+  if (v === "agent") loadAgentView();
+}
+window.addEventListener("hashchange", showView);
+
+// ------------------------------------------------------------------ experiments
+let EXP = null;
+const ST_COLOR = { unimplemented: "lv-na", unattempted: "lv-no", attempted: "lv-partial", learned: "lv-yes", retained: "lv-yes", regressed: "badv" };
+const ST_LABEL = { unimplemented: "not implemented", unattempted: "not attempted", attempted: "attempted, not learned",
+  learned: "learned (stated test)", retained: "learned and retained", regressed: "regressed" };
+
+async function loadExp() {
+  try { EXP = MODE === "api" ? await (await fetch("api/experiments", { cache: "no-store" })).json() : BUNDLE.experiments; } catch { EXP = null; }
+  renderExp();
+}
+
+function spark(curve) {  // tiny success curves: reach (blue), push (orange)
+  if (!curve || curve.length < 2) return "";
+  const W = 120, H = 28, maxS = Math.max(...curve.map((c) => c.step)) || 1;
+  const line = (t, col) => `<polyline fill="none" style="stroke:${col};stroke-width:1.6" points="${curve.filter((c) => c.success[t] != null)
+    .map((c) => `${(c.step / maxS * (W - 4) + 2).toFixed(1)},${(H - 2 - c.success[t] * (H - 4)).toFixed(1)}`).join(" ")}"/>`;
+  return `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="success curve"><rect x="0" y="0" width="${W}" height="${H}" style="fill:none;stroke:var(--line)"/>${line("reach", "var(--reach)")}${line("push", "var(--push)")}</svg>`;
+}
+
+function renderExp() {
+  const E = EXP;
+  if (!E) { $("expList").innerHTML = `<p class="note">Experiment registry unavailable.</p>`; return; }
+  $("expTest").textContent = `"Learned" means: ${E.learned_test.text}. Diagnostic runs (privileged state, oracle selector) and engineering runs never count. Source: docs/experiments.yaml + run logs.`;
+  $("expTasks").innerHTML = E.tasks.map((t) => `<tr><td class="mono">${esc(t.id)}</td><td>${esc(t.stage)}</td>
+    <td><span class="lv ${ST_COLOR[t.status] || ""}">${esc(ST_LABEL[t.status] || t.status)}</span></td>
+    <td class="muted">${esc(t.detail || "")}${t.final_success ? `<div class="sub">${Object.entries(t.final_success).map(([r, v]) => `${esc(r)} ${pct(v)}`).join(" · ")}</div>` : ""}</td></tr>`).join("");
+  const R = E.runs || {};
+  const runRow = (name) => {
+    const s = R[name]; if (!s) return "";
+    const lm = s.last_measure;
+    const res = lm ? Object.entries(lm.success).map(([t, v]) => `${t} ${pct(v)}`).join(" · ") + ` <span class="muted">(${lm.tag}, n=${lm.episodes})</span>` : "—";
+    return `<tr><td><a href="#view=hist&run=${encodeURIComponent(name)}">${esc(name)}</a>${s.debug_shortcuts.length ? `<div class="sub badv">debug: ${esc(s.debug_shortcuts.join(", "))}</div>` : ""}</td>
+      <td class="num">${s.seed ?? "—"}</td><td class="num">${k(s.steps)} <span class="muted">/ ${s.active_min} min</span></td>
+      <td class="num">${s.nights ?? 0}${s.nights_rolled_back ? ` <span class="badv">(${s.nights_rolled_back} rolled back)</span>` : ""}</td>
+      <td>${res}</td><td>${spark(s.curve)}</td><td class="muted">${esc(s.end_reason || s.state || "")}</td></tr>`;
+  };
+  $("expList").innerHTML = E.experiments.map((x) => `<article class="panel" style="display:grid; gap:8px;">
+    <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:baseline;"><span class="mono muted">${esc(x.id)}</span><h2>${esc(x.title)}</h2>
+      <span class="lv ${x.kind === "research" ? "lv-yes" : x.kind === "diagnostic" ? "lv-partial" : "lv-no"}">${esc(x.kind)}</span><span class="label">${esc(x.date || "")}</span></div>
+    <div><b>Question.</b> ${esc(x.question)}</div>
+    ${x.conclusion ? `<div><b>What the evidence supports.</b> ${esc(x.conclusion)}</div>` : ""}
+    ${(x.evidence || []).length ? `<div class="note">Evidence: ${x.evidence.map(evLink).join(", ")}</div>` : ""}
+    <div class="tablebox"><table><thead><tr><th>Run</th><th>Seed</th><th>Steps / active time</th><th>Nights</th><th>Last measurement</th><th>Curve</th><th>Ended</th></tr></thead>
+      <tbody>${x.matched_runs.map(runRow).join("")}${(x.missing_runs || []).map((m) => `<tr><td colspan="7" class="muted">${esc(m)}: no matching run on this PC</td></tr>`).join("")}</tbody></table></div>
+  </article>`).join("") + ((E.unregistered_runs || []).length ? `<p class="note">Runs not yet in the registry: ${E.unregistered_runs.map(esc).join(", ")}</p>` : "");
+}
+
+// ------------------------------------------------------------------ agent perspective
+let AP = null, AP_I = 0, AP_TIMER = null, AP_KEY = null;
+const OPT_NAMES = ["reach/marker", "reach/disc", "push/marker", "push/disc"];
+const f3 = (v) => Array.isArray(v) ? v.map((x) => (+x).toFixed(3)).join(", ") : v == null ? "–" : (+v).toFixed(3);
+
+async function loadAgentView() {
+  if (!DATA || DATA.run !== RUN) { setTimeout(loadAgentView, 400); return; }
+  const clips = (DATA.clips || []).filter((c) => c.trace).slice().reverse();
+  const sel = $("apEp");
+  const key = RUN + "|" + clips.map((c) => c.trace).join(",");
+  if (key !== AP_KEY) {
+    AP_KEY = key;
+    sel.innerHTML = clips.map((c) => `<option value="${esc(c.trace)}">step ${k(c.step)} · ${esc(c.tag)} · ${esc(c.task)} · ${pct(c.success_rate)}</option>`).join("");
+  }
+  $("apEmpty").hidden = !!clips.length;
+  if (!clips.length) {
+    $("apEmpty").textContent = "No step-by-step recordings for this run. They are made at every measurement by runs started after 28 Nov 2026, or from a checkpoint with: python -m devbrain.tools.record_trace --run " + RUN;
+    $("apCols").innerHTML = ""; $("apChart").innerHTML = ""; AP = null;
+    return;
+  }
+  const c = clips.find((x) => x.trace === sel.value) || clips[0];
+  sel.value = c.trace;
+  if (AP && AP.file === c.trace && AP.run === RUN) return;
+  const base = `runs/${encodeURIComponent(RUN)}/live/clips/`;
+  try { AP = await (await fetch(base + encodeURIComponent(c.trace), { cache: "no-store" })).json(); } catch { AP = null; return; }
+  AP.file = c.trace; AP.run = RUN;
+  $("apVid").src = base + encodeURIComponent(c.file);
+  $("apEye").src = c.eye ? base + encodeURIComponent(c.eye) : "";
+  $("apScrub").max = String(AP.steps.length - 1);
+  apStop(); apShow(0);
+}
+
+function apShow(i) {
+  if (!AP) return;
+  AP_I = Math.max(0, Math.min(AP.steps.length - 1, i));
+  $("apScrub").value = String(AP_I);
+  const s = AP.steps[AP_I], fps = AP.fps || 20, tt = (AP_I + 0.5) / fps;
+  for (const v of [$("apVid"), $("apEye")]) if (v.src && v.readyState >= 1) v.currentTime = Math.min(tt, Math.max(0, (v.duration || tt) - 0.01));
+  $("apStepLbl").textContent = `step ${s.step} / ${AP.steps.length} · t=${s.agent_sees.sim_time.toFixed(2)} s`;
+  const sees = s.agent_sees, dec = s.agent_decides, does = s.agent_does, pr = s.agent_predicts, ev = s.evaluator_only;
+  const d = dec.decision, fresh = d && Math.abs(d.t - sees.sim_time) < 1e-6;
+  const row = (kk, v, cls = "") => `<div class="row"><span class="muted">${esc(kk)}</span><b class="${cls}">${esc(v)}</b></div>`;
+  const probs = d ? d.probs.map((p, j) => `<div class="pbar"><span>${OPT_NAMES[j]}</span><span><i class="${j === d.final_choice ? "sel" : ""}" style="width:${Math.max(2, 100 * p)}%"></i></span><span class="mono">${(100 * p).toFixed(0)}%</span></div>`).join("") : "";
+  $("apCols").innerHTML = `
+    <div class="ap-col"><h3>Agent had (inputs)</h3>${row("instruction", sees.instruction)}${row("fingertip (m)", f3(sees.tip))}
+      ${row("pointing cue: marker", f3(sees.cue.slice(0, 3)))}${row("pointing cue: disc", f3(sees.cue.slice(3, 6)))}${row("camera", "64×64 image (right)")}</div>
+    <div class="ap-col"><h3>Agent decided (selector, 2 Hz)</h3>${row("goal", dec.option_name, ev.correct_option != null && dec.option !== ev.correct_option ? "badv" : "")}
+      ${row("goal held for", dec.goal_age_s.toFixed(2) + " s")}
+      ${d ? `<div class="label" style="margin-top:4px">${fresh ? "new decision at this step" : "last decision, t=" + d.t.toFixed(2) + " s"}</div>${probs}
+        ${row("selector wanted", OPT_NAMES[d.selector_choice])}${d.planner_overrode ? row("planner", "OVERRODE the selector", "badv") : row("planner", "agreed / not used")}` : ""}</div>
+    <div class="ap-col"><h3>Agent did (motor, 20 Hz)</h3>${row("requested (−1..1)", f3(does.requested))}${row("fingertip moved (mm)", does.executed_tip_move_mm.join(", "))}
+      ${row("workspace clip", does.workspace_clipped ? "yes" : "no", does.workspace_clipped ? "badv" : "")}${row("reflex interventions", does.reflex_interventions, does.reflex_interventions ? "badv" : "")}</div>
+    <div class="ap-col"><h3>Agent predicted (world model)</h3>${row("reward", f3(pr.reward))}${row("uncertainty (head disagreement)", pr.uncertainty == null ? "unavailable" : pr.uncertainty.toExponential(2))}
+      ${row("next-fingertip error", pr.next_tip_error_mm + " mm")}${row("past warm-up gate", pr.model_past_warmup ? "yes" : "no")}
+      <div class="note">Error is measured afterwards against what actually happened.</div></div>
+    <div class="ap-col eval"><h3>Evaluator only (agent never sees)</h3>${row("reward", f3(ev.reward))}${row("distance to goal", (ev.distance_m * 100).toFixed(1) + " cm")}
+      ${row("success", ev.success ? "yes" : "no", ev.success ? "okv" : "")}${row("touched cube", ev.touched_cube ? "yes" : "no")}${row("cube (m)", f3(ev.cube))}
+      ${row("correct goal", ev.correct_option != null ? OPT_NAMES[ev.correct_option] : "–")}</div>`;
+  apChart();
+}
+
+function apChart() {
+  const S = AP.steps, W = 900, H = 170, L = 50, R = 12, T = 12, B = 26;
+  const n = S.length, x = (i) => L + (n > 1 ? i / (n - 1) : 0) * (W - L - R);
+  const dist = S.map((s) => s.evaluator_only.distance_m), rw = S.map((s) => s.evaluator_only.reward), pr = S.map((s) => s.agent_predicts.reward);
+  const dMax = Math.max(...dist, 1e-6), rMin = Math.min(...rw, ...pr, 0), rMax = Math.max(...rw, ...pr, 0.1);
+  const yD = (v) => T + (1 - v / dMax) * (H - T - B), yR = (v) => T + (1 - (v - rMin) / (rMax - rMin || 1)) * (H - T - B);
+  const pl = (arr, f, style) => `<polyline fill="none" style="${style}" points="${arr.map((v, i) => `${x(i).toFixed(1)},${f(v).toFixed(1)}`).join(" ")}"/>`;
+  $("apChart").innerHTML = `<line x1="${L}" y1="${H - B}" x2="${W - R}" y2="${H - B}" style="stroke:var(--line)"/>
+    ${pl(dist, yD, "stroke:var(--warn);stroke-width:2")}${pl(rw, yR, "stroke:var(--ink);stroke-width:1.4;stroke-dasharray:4 3")}${pl(pr, yR, "stroke:var(--accent);stroke-width:2")}
+    <line x1="${x(AP_I)}" y1="${T - 4}" x2="${x(AP_I)}" y2="${H - B}" style="stroke:var(--ink);stroke-width:1.2"/>
+    <text x="${L - 6}" y="${T + 8}" text-anchor="end" style="fill:var(--muted);font-size:11px">${(dMax * 100).toFixed(0)} cm</text>
+    <text x="${L - 6}" y="${H - B}" text-anchor="end" style="fill:var(--muted);font-size:11px">0</text>
+    <text x="${W - R}" y="${H - 6}" text-anchor="end" style="fill:var(--muted);font-size:11px">step ${n}</text>
+    <text x="${L}" y="${H - 6}" style="fill:var(--muted);font-size:11px"><tspan style="fill:var(--warn)">— distance to goal (evaluator)</tspan>   <tspan style="fill:var(--ink)">- - actual reward (evaluator)</tspan>   <tspan style="fill:var(--accent)">— reward the world model predicted</tspan></text>`;
+}
+
+function apStop() { if (AP_TIMER) clearInterval(AP_TIMER); AP_TIMER = null; $("apPlay").textContent = "Play"; }
+function apPlay() {
+  if (AP_TIMER) return apStop();
+  if (!AP) return;
+  if (AP_I >= AP.steps.length - 1) apShow(0);
+  $("apPlay").textContent = "Pause playback";
+  AP_TIMER = setInterval(() => { if (AP_I >= AP.steps.length - 1) return apStop(); apShow(AP_I + 1); }, 1000 / (20 * Number($("apSpeed").value)));
+}
+
+// ------------------------------------------------------------------ learning history
+let HIST = null, HIST_SEL = null;
+const LANES = [["teaching", "Teaching", "var(--check)"], ["measure", "Measurement", "var(--reach)"], ["nights", "Nights", "var(--good)"],
+  ["stage", "Stage", "var(--accent)"], ["acquired", "Skill acquired", "var(--good)"], ["windows", "Windows", "var(--night)"],
+  ["checkpoints", "Checkpoints", "var(--muted)"], ["control", "Pause / continue", "var(--warn)"]];
+
+async function loadHist() {
+  const sel = $("histRun");
+  if (sel.options.length !== $("run").options.length) sel.innerHTML = $("run").innerHTML;
+  sel.value = RUN;
+  if (!RUN) return;
+  try { HIST = MODE === "api" ? await (await fetch("api/history?run=" + encodeURIComponent(RUN), { cache: "no-store" })).json() : (BUNDLE.history || {})[RUN]; }
+  catch { HIST = null; }
+  HIST_SEL = null;
+  renderHist();
+}
+
+function renderHist() {
+  const H = HIST;
+  if (!H || !H.events) { $("histSum").textContent = "No history for this run."; $("histSvg").innerHTML = ""; $("histRows").innerHTML = ""; return; }
+  const s = H.summary || {}, tc = H.teaching_counts || {};
+  $("histSum").innerHTML = `<span><b class="mono">${k(H.steps)}</b> action steps</span><span>${s.nights ?? 0} nights · <span class="${s.rollbacks ? "badv" : ""}">${s.rollbacks ?? 0} rolled back</span></span>
+    <span>${s.worker_starts ?? 1} worker start(s)${s.interrupted_nights ? ` · ${s.interrupted_nights} night(s) interrupted` : ""}</span>
+    <span class="muted">teaching: ${tc.demonstration ?? 0} demonstrations · ${tc.message ?? 0} feedback messages · ${tc.instruction ?? 0} instructions${H.teaching_steps_approx ? " (steps estimated from episode index)" : ""}</span>`;
+  $("histNot").innerHTML = `<span class="label">Not implemented yet, so absent from this history:</span> ` +
+    Object.values(H.not_implemented || {}).map((x) => `<span class="lv lv-na">${esc(x)}</span>`).join(" ");
+  const W = 1000, X0 = 130, LH = 32, maxS = Math.max(H.steps || 1, ...H.events.map((e) => e.step || 0));
+  const x = (st) => X0 + (st || 0) / maxS * (W - X0 - 15);
+  let svg = "";
+  LANES.forEach(([id, name], i) => {
+    const y = 14 + i * LH;
+    svg += `<text x="6" y="${y + 15}" style="fill:var(--muted);font-size:12px">${esc(name)}</text>
+      <line x1="${X0}" y1="${y + 11}" x2="${W - 10}" y2="${y + 11}" style="stroke:var(--line)"/>`;
+  });
+  for (let t = 0; t <= 4; t++) {
+    const st = maxS * t / 4, xx = x(st);
+    svg += `<line x1="${xx}" y1="8" x2="${xx}" y2="${14 + LANES.length * LH}" style="stroke:var(--line);stroke-dasharray:2 4"/>
+      <text x="${xx}" y="${28 + LANES.length * LH}" text-anchor="middle" style="fill:var(--muted);font-size:11px">${k(Math.round(st))}</text>`;
+  }
+  H.events.forEach((e, i) => {
+    const li = LANES.findIndex((l) => l[0] === e.lane); if (li < 0) return;
+    const y = 14 + li * LH + 11, xx = x(e.step);
+    let col = LANES[li][2];
+    if (e.outcome === "rollback") col = "var(--bad)";
+    const r = e.lane === "nights" || e.lane === "stage" || e.lane === "acquired" ? 6.5 : e.lane === "teaching" ? 3.2 : 4.5;
+    const shape = e.lane === "nights" || e.lane === "stage"
+      ? `<rect x="${xx - r}" y="${y - r}" width="${2 * r}" height="${2 * r}" rx="2" style="fill:${col};stroke:var(--surface)"/>`
+      : `<circle cx="${xx}" cy="${y}" r="${r}" style="fill:${col};stroke:var(--surface)"/>`;
+    svg += `<g class="node hmark" data-i="${i}" tabindex="0" role="button" aria-label="${esc(e.label)}"><title>step ${e.step}: ${esc(e.label)}</title>${shape}</g>`;
+  });
+  svg += `<text x="${W - 10}" y="${44 + LANES.length * LH}" text-anchor="end" style="fill:var(--muted);font-size:11px">action steps</text>`;
+  $("histSvg").setAttribute("viewBox", `0 0 ${W} ${50 + LANES.length * LH}`);
+  $("histSvg").innerHTML = svg;
+  $("histSvg").querySelectorAll(".hmark").forEach((g) => {
+    const pick = () => { HIST_SEL = +g.dataset.i; renderHistDetail(); };
+    g.addEventListener("click", pick);
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+  });
+  renderHistRows();
+}
+
+function detailText(d) {
+  return Object.entries(d || {}).filter(([, v]) => v != null && v !== "" && typeof v !== "object" || (v && typeof v === "object" && Object.keys(v).length))
+    .map(([kk, v]) => `${kk}: ${typeof v === "number" ? (Number.isInteger(v) ? v : v.toFixed(3)) : typeof v === "object" ? JSON.stringify(v) : v}`).join(" · ");
+}
+
+function renderHistDetail() {
+  const e = HIST.events[HIST_SEL]; if (!e) return;
+  $("histDet").innerHTML = `<b>step ${k(e.step)}${e.t ? " · " + new Date(e.t * 1000).toLocaleString() : ""}${e.approx_step ? " (approximate step)" : ""}</b> — ${esc(e.label)}<div class="mono" style="font-size:.78rem; margin-top:4px; overflow-wrap:anywhere">${esc(detailText(e.detail))}</div>`;
+}
+
+function renderHistRows() {
+  const f = $("histLane").value;
+  const rows = HIST.events.filter((e) => f === "all" ? true : f === "key" ? !["teaching", "checkpoints"].includes(e.lane) : e.lane === f);
+  $("histRows").innerHTML = rows.length ? rows.map((e) => `<tr><td class="num">${k(e.step)}${e.approx_step ? "~" : ""}</td><td>${esc(e.lane)}</td>
+    <td class="${e.outcome === "rollback" ? "badv" : ""}">${esc(e.label)}</td><td class="muted" style="font-size:.78rem">${esc(detailText(e.detail)).slice(0, 260)}</td></tr>`).join("")
+    : `<tr><td colspan="4" class="muted">No events in this lane.</td></tr>`;
+}
+
+// ------------------------------------------------------------------ brain architecture
+let ARCH = null, ARCH_SEL = "motor", ARCH_RUN = undefined;
+const POS = { simulator: [20, 20], teacher: [380, 20], instruction: [560, 20], importance: [740, 20],
+  body: [20, 130], vision: [200, 130], parent: [380, 130], memory: [740, 130],
+  selector: [200, 240], planner: [380, 240], world_model: [560, 240],
+  reflex: [20, 350], motor: [200, 350], body_cost: [560, 350], dreams: [740, 350] };
+const NW = 140, NH = 54;
+const kfmt = (n) => n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n);
+
+async function loadArch() {
+  if (ARCH && ARCH_RUN === RUN && MODE !== "api") return;
+  try {
+    ARCH = MODE === "api" ? await (await fetch("api/architecture?run=" + encodeURIComponent(RUN || ""), { cache: "no-store" })).json()
+                          : (BUNDLE.architecture || {})[RUN];
+  } catch { ARCH = null; }
+  ARCH_RUN = RUN;
+  renderArch();
+}
+
+function renderArch() {
+  const A = ARCH, reg = A && A.modules;
+  if (!reg) { $("archSrc").textContent = "No architecture manifest available."; $("archSvg").innerHTML = ""; return; }
+  const code = reg.code || {};
+  $("archSrc").textContent = `${A.run ? "run " + A.run : "reference"} · ${A.source} · code ${code.git || "?"}${code.uncommitted_code_changes ? " (+uncommitted)" : ""}` + (A.note ? ` · ${A.note}` : "");
+  const mods = Object.fromEntries(reg.modules.map((m) => [m.id, m]));
+  mods.simulator = { id: "simulator", name: "Simulator + arm", kind: "environment", status: "active" };
+  const center = (id) => [POS[id][0] + NW / 2, POS[id][1] + NH / 2];
+  const clip = (x1, y1, x2, y2) => {  // shorten a centre-to-centre line to the box edges
+    const dx = x2 - x1, dy = y2 - y1, t = Math.min(NW / 2 / Math.abs(dx || 1e-9), NH / 2 / Math.abs(dy || 1e-9));
+    return [x1 + dx * t, y1 + dy * t, x2 - dx * t, y2 - dy * t];
+  };
+  let svg = `<defs><marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <path d="M0,0 L10,5 L0,10 z" style="fill:var(--muted)"/></marker></defs>`;
+  for (const e of reg.edges) {
+    if (!POS[e.from] || !POS[e.to]) continue;
+    const [a, b] = [center(e.from), center(e.to)];
+    const [x1, y1, x2, y2] = clip(a[0], a[1], b[0], b[1]);
+    const off = mods[e.from]?.status !== "active" || mods[e.to]?.status !== "active";
+    svg += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" style="stroke:var(--muted);stroke-width:1.4;${off ? "stroke-dasharray:4 4;opacity:.5" : ""}" marker-end="url(#arr)"/>`;
+  }
+  for (const [id, [x, y]] of Object.entries(POS)) {
+    const m = mods[id]; if (!m) continue;
+    const proposed = m.status === "proposed", learned = m.kind === "learned", sel = id === ARCH_SEL;
+    const stroke = proposed ? "var(--muted)" : learned ? "var(--accent)" : m.kind === "external (scripted)" ? "var(--check)" : "var(--ink)";
+    const fill = learned ? "color-mix(in srgb, var(--accent) 14%, var(--surface))" : "var(--surface)";
+    const sub = proposed ? "proposed" : [m.params ? kfmt(m.params) + " params" : (m.kind === "fixed" ? "fixed" : ({ "learned-model consumer": "uses world model", "external (scripted)": "scripted" }[m.kind] || m.kind)),
+      m.rate_hz != null && m.rate_hz !== "" ? (typeof m.rate_hz === "number" ? m.rate_hz + " Hz" : m.rate_hz) : ""].filter(Boolean).join(" · ");
+    svg += `<g class="node" data-id="${id}" tabindex="0" role="button" aria-label="${esc(m.name)}" style="${proposed ? "opacity:.55" : ""}">
+      <rect x="${x}" y="${y}" width="${NW}" height="${NH}" rx="8" style="fill:${fill};stroke:${stroke};stroke-width:${sel ? 3 : 1.5};${proposed ? "stroke-dasharray:5 4" : ""}"/>
+      <text x="${x + NW / 2}" y="${y + 22}" text-anchor="middle" style="fill:var(--ink);font-size:12.5px;font-weight:600">${esc(m.name.length > 21 ? m.name.slice(0, 20) + "…" : m.name)}</text>
+      <text x="${x + NW / 2}" y="${y + 40}" text-anchor="middle" style="fill:var(--muted);font-size:11px">${esc(sub)}</text></g>`;
+  }
+  $("archSvg").innerHTML = svg;
+  $("archSvg").querySelectorAll(".node").forEach((g) => {
+    const pick = () => { ARCH_SEL = g.dataset.id; renderArch(); };
+    g.addEventListener("click", pick);
+    g.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); pick(); } });
+  });
+  renderArchDetail(mods[ARCH_SEL]);
+  renderEndowment(A.endowment);
+}
+
+function renderArchDetail(m) {
+  if (!m) { $("archDet").innerHTML = `<p class="note">Select a module.</p>`; return; }
+  const meas = (ARCH.measured || {}), L = meas.losses || {};
+  const io = (xs) => (xs || []).map((x) => esc([x.slot ? "slot " + x.slot : x.from || x.to || "", x.what || "", x.dim != null ? `(${x.dim})` : "", x.note ? "— " + x.note : ""].filter(Boolean).join(" "))).join("<br>") || "—";
+  const lossFor = { vision: L.vision, world_model: L.world_model, selector: L.selector,
+    motor: L.motor && L.motor.critic != null ? `critic ${(+L.motor.critic).toFixed(3)} · actor ${(+L.motor.actor).toFixed(3)} · α ${(+L.motor.entropy_alpha).toFixed(3)}` : null }[m.id];
+  const win = meas.windows && meas.windows[m.id === "world_model" ? "world_model" : m.id];
+  const rows = [["Status", m.status], ["Kind", m.kind], ["Pillars", (m.pillar || []).join(", ")], ["Rate", m.rate_hz != null ? (typeof m.rate_hz === "number" ? m.rate_hz + " Hz (simulated time)" : m.rate_hz) : ""],
+    ["Inputs", null, io(m.inputs)], ["Outputs", null, io(m.outputs)], ["Parameters", m.params != null ? m.params.toLocaleString() : ""],
+    ["Objective", m.objective], ["Optimizer", m.optimizer ? `${m.optimizer.type}, lr ${m.optimizer.lr}` : ""], ["Gate", m.gate],
+    ["Protected", m.protected == null ? "" : m.protected ? "yes (E05-E08)" : "no"], ["Learning window", win || m.window || ""],
+    ["Latest loss", lossFor == null ? "" : typeof lossFor === "number" ? lossFor.toFixed(4) : lossFor],
+    ["Note", m.note]].filter((r) => r[1] || r[2]);
+  $("archDet").innerHTML = `<h2>${esc(m.name)}</h2><dl>${rows.map(([k2, v, html]) => `<dt>${esc(k2)}</dt><dd>${html ?? esc(v)}</dd>`).join("")}</dl>
+    ${meas.at_step != null ? `<p class="note" style="margin:0">Measured at step ${k(meas.at_step)} of run ${esc(ARCH.run)} · ${meas.nights} nights.</p>` : `<p class="note" style="margin:0">No measurements for this view (no run selected or no updates logged).</p>`}`;
+}
+
+function renderEndowment(E) {
+  if (!E) { $("endoTot").textContent = "No birth manifest."; return; }
+  const im = E.initial_learning_machinery || {};
+  $("endoTot").innerHTML = `<span>seed <b class="mono">${esc(im.seed)}</b></span><span>${esc(im.initialisation || "")}</span>
+    <span><b class="mono">${(im.total_parameters || 0).toLocaleString()}</b> parameters resident</span>
+    <span class="muted">${esc(E.timing ? `${E.timing.physics_and_reflex_hz} Hz reflex · ${E.timing.policy_hz} Hz motor/vision · ${E.timing.selector_hz} Hz selector (${E.timing.clock})` : "")}</span>`;
+  $("endoBoundary").innerHTML = (E.information_boundary || []).map((b) => {
+    const cls = /DEBUG/.test(b.kind) ? "flag-debug" : /truth/.test(b.kind) ? "flag-truth" : "";
+    return `<tr class="${cls}"><td>${esc(b.signal)}</td><td>${esc(b.kind)}</td><td>${esc(b.used_by)}</td><td class="muted">${esc(b.note || "")}</td></tr>`;
+  }).join("");
+  $("endoSensors").innerHTML = (E.sensors || []).map((s) => `<tr><td>${esc(s.name)}${s.description ? `<div class="sub muted">${esc(s.description)}</div>` : ""}</td>
+    <td class="num">${esc((s.shape || []).join("×"))}</td><td>${esc(s.units)}</td><td>${esc((s.reaches || []).join(", "))}</td></tr>`).join("");
+  $("endoFixed").innerHTML = (E.fixed_mechanisms || []).map((f) => `<tr><td>${esc(f.name)}</td><td>${esc(f.rule)}</td></tr>`).join("");
+  $("endoPL").innerHTML = (E.provided_vs_learned || []).map((p) => `<tr><td>${esc(p.provided)}</td><td>${esc(p.learned)}</td></tr>`).join("");
+  const T = E.tasks || {};
+  $("endoTasks").innerHTML = Object.entries(T).filter(([, v]) => typeof v === "object").map(([n, v]) =>
+    `<tr><td>${esc(n)}</td><td class="mono" style="font-size:.78rem">${esc(v.reward)}</td><td>${esc(v.success)} <span class="muted">· max ${esc(v.max_steps)} steps</span></td></tr>`).join("")
+    + (T.termination ? `<tr><td colspan="3" class="muted">${esc(T.termination)}</td></tr>` : "");
+}
+
+window.addEventListener("resize", () => DATA && renderCharts());
+init().then(() => {
+  showView();
+  $("run").addEventListener("change", () => {
+    setHash(currentView(), RUN);
+    if (currentView() === "arch") loadArch();
+    if (currentView() === "hist") loadHist();
+  });
+  $("histRun").addEventListener("change", () => { selectRun($("histRun").value); setHash("hist", RUN); loadHist(); });
+  $("histLane").addEventListener("change", () => HIST && renderHistRows());
+  $("apEp").addEventListener("change", () => { AP = null; loadAgentView(); });
+  $("apScrub").addEventListener("input", () => { apStop(); apShow(+$("apScrub").value); });
+  $("apPlay").addEventListener("click", apPlay);
+  $("apSpeed").addEventListener("change", () => { if (AP_TIMER) { apStop(); apPlay(); } });
+  for (const v of ["apVid", "apEye"]) $(v).addEventListener("loadedmetadata", () => AP && apShow(AP_I));
+  $("run").addEventListener("change", () => { if (currentView() === "agent") { AP = null; loadAgentView(); } });
+  if (MODE === "api") setInterval(() => { if (currentView() === "arch") loadArch(); }, 15000);
+  initControl();
+  $("planNeeds").addEventListener("change", () => PLAN && renderPlan());
+  $("planSel").addEventListener("change", () => { PLAN_MTIME = null; loadPlan(); });
+  loadPlan();
+  if (MODE === "api") setInterval(loadPlan, 10000);
+});
+</script>
+</body></html>
